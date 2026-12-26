@@ -665,6 +665,14 @@ def main_cash(pf):
                        accounts.get(key.split(":", 1)[1]))))
 
 
+def iis_cash(pf):
+    cfg = (pf or {}).get("tinvest") or {}
+    accounts = {str(a.get("id")): a for a in cfg.get("accounts") or []}
+    return sum(value for key, value in cash_components(pf).items()
+               if key == "iis" or (key.startswith("tinvest:") and account_meta_is_iis(
+                   accounts.get(key.split(":", 1)[1]))))
+
+
 def account_cash(pf, account_key):
     if account_key.startswith("tinvest:"):
         account_id = account_key.split(":", 1)[1]
@@ -1093,18 +1101,23 @@ def build_plan(amount, today, rows, cache, cash, fee_pct=DEFAULT_BROKER_FEE_PCT,
     plan, remaining = [], float(amount)
 
     # --- шаг 0: месяц ИИС ---
+    try:
+        iis_type = int(((pf or {}).get("iis") or {}).get("type", 0))
+    except (TypeError, ValueError):
+        iis_type = 0
+    iis_label = {1: "ИИС-1", 2: "ИИС-2", 3: "ИИС-3"}.get(iis_type, "ИИС")
     if today.month in IIS_MONTHS:
         q = get_quote(IIS_BOND["secid"], cache)
         take = min(IIS_AMOUNT, remaining)
         qty = int(take // with_fee(q["full_price"], fee_rate))
         if qty >= 1:
             cost = with_fee(qty * q["full_price"], fee_rate)
-            plan.append(("ИИС-1", f"взнос {fmt(take)} ₽, купить {qty} шт "
+            plan.append((iis_label, f"взнос {fmt(take)} ₽, купить {qty} шт "
                                   f"{IIS_BOND['name']} по {q['price_pct']:.2f}% "
                                   f"(~{fmt(q['full_price'])} ₽ с НКД){fee_note}", cost))
             remaining -= cost
         else:
-            plan.append(("ИИС-1", f"взнос {fmt(take)} ₽ (на ОФЗ не хватает — "
+            plan.append((iis_label, f"взнос {fmt(take)} ₽ (на ОФЗ не хватает — "
                                   f"пусть лежит на ИИС до следующего раза)", take))
             remaining -= take
 
@@ -1265,7 +1278,7 @@ def load_history():
     return rows
 
 
-def load_contour_history(contour="broker", pf=None):
+def load_contour_history(contour="broker", pf=None, account_key=None):
     """Единая серия контура по позициям снимков, без скачка на старом ИИС.
 
     В старых снимках runs.cash относится к основному счёту. В новых кэш
@@ -1288,14 +1301,20 @@ def load_contour_history(contour="broker", pf=None):
         totals = {"broker": 0.0, "iis": 0.0}
         for secid, value, kind, account in items:
             is_cash = kind == "cash" or secid == SNAPSHOT_CASH_SECID
-            if not items:
-                continue
             account = account or "broker"
             is_iis = account == "iis" or account_meta_is_iis(account_meta.get(account))
             bucket = "iis" if is_iis else "broker"
             if not is_cash:
                 totals[bucket] += float(value or 0)
-        if contour == "all":
+        if account_key:
+            total = sum(float(value or 0) for secid, value, kind, account in items
+                        if (account or "broker") == account_key
+                        and kind != "cash" and secid != SNAPSHOT_CASH_SECID)
+            if has_cash_rows:
+                total += sum(float(value or 0) for secid, value, kind, account in items
+                             if (account or "broker") == account_key
+                             and (kind == "cash" or secid == SNAPSHOT_CASH_SECID))
+        elif contour == "all":
             if has_cash_rows:
                 total = sum(float(value or 0) for _, value, _, _ in items)
             else:
@@ -1759,11 +1778,87 @@ outline:2px solid #5b8def;outline-offset:3px}
 flex-wrap:wrap}.bond-section-head h2{font-size:20px}.event-list li{gap:12px}
 .scroll-hint{display:block}}
 @media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important}}
+
+/* Меню-разделы и мультисчетовый контур */
+html{background:#0d1117;scroll-behavior:smooth}
+body{padding:0;min-width:320px}
+[hidden]{display:none!important}
+a{color:#8db4ff;text-decoration:none}
+a:focus-visible{outline:2px solid #5b8def;outline-offset:3px}
+.skip-link{position:fixed;left:16px;top:-70px;z-index:120;padding:10px 14px;background:#1f6feb;color:#fff;border-radius:8px}
+.skip-link:focus{top:12px}
+.section-nav{position:fixed;inset:0 auto 0 0;z-index:50;width:232px;padding:24px 14px;
+background:#10151c;border-right:1px solid #21262d;display:flex;flex-direction:column}
+.brand{padding:0 10px 24px;display:flex;flex-direction:column}
+.brand strong{font-size:18px}.brand span{color:#8b949e;font-size:12px;margin-top:3px}
+.nav-links{display:flex;flex-direction:column;gap:5px;min-width:0}
+.nav-links a{display:flex;align-items:center;min-height:44px;padding:10px 12px;border:1px solid transparent;
+border-radius:10px;color:#9aa7b5;font-size:13px;font-weight:600;white-space:nowrap}
+.nav-links a:hover{background:#171e28;color:#e6edf3}
+.nav-links a.active{background:#1a2940;border-color:#294365;color:#edf4ff}
+.nav-note{margin-top:auto;padding:12px 10px;color:#6e7681;font-size:11px;line-height:1.6}
+.wrap{max-width:none;margin-left:232px;padding:24px;min-width:0}
+.topbar,.page,.footer{max-width:1240px;margin-left:auto;margin-right:auto}
+.topbar{align-items:center;min-height:68px;border-bottom:1px solid #21262d;padding-bottom:16px}
+.page{padding-top:22px;min-width:0}
+.page-intro{display:flex;justify-content:space-between;align-items:flex-start;gap:16px;margin-bottom:16px}
+.page-intro h2{font-size:23px;line-height:1.25;letter-spacing:-.02em}
+.page-intro p{margin-top:5px}.page-intro label{display:flex;gap:8px;align-items:center;white-space:nowrap}
+.grid.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.grid.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.page>.card,.page>.grid,.page>.bond-planning,.page>.info-note,.page>.settings-block{margin-top:16px}
+.card{overflow:hidden;min-width:0}
+.card p{line-height:1.55}.card .muted{line-height:1.55}
+.hero-card{padding:28px;border:1px solid #273648;border-radius:16px;background:radial-gradient(circle at 92% 0%,#1c325052,transparent 46%),linear-gradient(120deg,#151e29,#141a23)}
+.hero-value{font-size:42px;font-weight:780;letter-spacing:-.04em;margin:7px 0;font-variant-numeric:tabular-nums}
+.account-card{display:block;color:#e6edf3;border-top:2px solid #5b8def}
+.account-card.iis-accent{border-top-color:#fbbf24}.account-card:hover{border-color:#8db4ff}
+.account-card .muted{margin-top:8px}.metric .big{font-size:25px;margin:7px 0}.metric h2{margin-bottom:7px}
+.allocation{display:flex;gap:20px;align-items:center;flex-wrap:wrap}
+.positions-main{min-width:1050px}.iis-table{min-width:900px}
+.table-scroll{margin-top:12px;max-width:100%;overflow-x:auto}
+.iis-summary{margin-top:12px}.accent{border-color:#665326}
+.analytics-grid{align-items:stretch}.analytic-card h2{min-height:34px}.analytic-card .muted{margin-top:10px}
+.subtabs{display:flex;gap:5px;max-width:100%;padding:4px;border:1px solid #30363d;border-radius:11px;
+background:#111720;overflow-x:auto;scrollbar-width:thin}
+.subtabs button{flex:none;border:0;background:transparent;color:#8b949e;white-space:nowrap}
+.subtabs button.active{background:#25364d;color:#e6edf3}
+.iis-panel>.card,.iis-panel>.grid{margin-top:14px}.iis-tabs{margin-bottom:12px}
+.cashflow-chart{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:7px;margin-top:18px;min-width:0}
+.cashflow-bar{min-width:0;text-align:center}.cashflow-bar>div{height:130px;display:flex;align-items:flex-end;
+border-bottom:1px solid #30363d;background:repeating-linear-gradient(to bottom,transparent 0,transparent 42px,#21262d33 43px)}
+.cashflow-bar i{display:block;width:100%;min-height:0;background:linear-gradient(to top,#326fca,#6b97f0);border-radius:4px 4px 0 0}
+.cashflow-bar span{display:block;color:#8b949e;font-size:10px;margin-top:6px}.cashflow-bar b{display:block;color:#c9d1d9;font-size:9px;margin-top:3px;overflow-wrap:anywhere}
+.settings-block>summary{cursor:pointer;list-style-position:inside}.settings-block>.card{margin-top:14px}
+.inline-form input{min-width:0}.inline-form #addQuery,.inline-form #addNote{flex:1;min-width:140px}
+.broker-accounts{border:1px solid #30363d;border-radius:10px;margin-top:12px;padding:10px 12px;display:grid;gap:8px}
+.broker-accounts legend{color:#8b949e;font-size:12px;padding:0 5px}.broker-account{display:flex;gap:9px;align-items:flex-start;cursor:pointer}
+.broker-account input{margin-top:4px;flex:none}.broker-account span{display:flex;flex-direction:column;gap:2px}
+.broker-account small{color:#8b949e;font-size:11px}.sync-payments{display:flex;gap:8px;align-items:center;margin-top:11px;color:#c9d1d9;font-size:12px}
+#amountInput{max-width:160px;margin:8px 0}#cashInput{width:110px}#feeInput{width:85px}
+
+@media(max-width:1180px){.grid.g4{grid-template-columns:repeat(2,minmax(0,1fr))}
+.grid.g3{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:900px){.section-nav{position:sticky;top:0;width:100%;padding:7px 10px;border-right:0;
+border-bottom:1px solid #30363d}.brand,.nav-note{display:none}.nav-links{flex-direction:row;overflow-x:auto;
+scrollbar-width:thin;padding:1px}.nav-links a{min-height:36px;padding:7px 10px;font-size:12px;flex:none}
+.wrap{margin-left:0;padding:18px}.topbar{min-height:60px}.g2{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:700px){.grid.g3,.grid.g4{grid-template-columns:minmax(0,1fr)}.wrap{padding:13px}
+.topbar{align-items:flex-start;gap:10px}.topbar h1{font-size:19px}.topbar .sub{font-size:11px}.controls{justify-content:flex-end}
+.controls button{font-size:11px;padding:7px 9px}.controls select{max-width:105px;font-size:11px}.page{padding-top:17px}
+.page-intro{flex-wrap:wrap;gap:10px}.page-intro h2{font-size:21px}.page-intro label{white-space:normal}
+.card{padding:15px}.hero-card{padding:21px}.hero-value{font-size:33px}.cashflow-chart{gap:4px}
+.cashflow-bar>div{height:110px}.cashflow-bar b{font-size:8px}.cashflow-bar span{font-size:9px}
+.inline-form{align-items:stretch}.inline-form input,.inline-form select{max-width:100%}.analysis-value{font-size:22px}}
+@media(max-width:420px){.topbar{flex-wrap:wrap}.controls{width:100%;justify-content:flex-start}.controls select{max-width:none}
+.hero-value{font-size:30px}.account-card .big{font-size:25px}.iis-tabs button{font-size:11px;padding:7px 9px}}
 """
 
 TAG_COLORS = {"Подушка": "#34d399", "Лестница": "#5b8def", "Акции": "#a78bfa",
               "Облигации": "#5b8def", "Профиль": "#94a3b8", "Лимиты": "#f85149",
-              "ИИС-1": "#fbbf24", "Остаток": "#94a3b8"}
+              "ИИС": "#fbbf24", "ИИС-1": "#fbbf24", "ИИС-2": "#fbbf24",
+              "ИИС-3": "#fbbf24", "Остаток": "#94a3b8"}
 
 
 def donut_svg(items, size=180):
@@ -2006,7 +2101,7 @@ def build_benchmark_section(history, profile, imoex, imoex_error=None, key_rate=
             f'<tr><td>{html_mod.escape(date_ru(flow.get("date", "")))}</td>'
             f'<td class="num {cls}">{sign}{fmt(abs(amount))} ₽</td><td class="muted">{note}</td>'
             f'<td class="num server-only"><button class="danger" '
-            f'onclick="deleteFlow({idx})">✕</button></td></tr>')
+            f'onclick="deleteFlow({flow.get("_pf_index", idx)})">✕</button></td></tr>')
     flows_table = ""
     if flow_rows:
         flows_table = ('<table><tr><th>Дата</th><th class="num">Сумма</th><th>Комментарий</th>'
@@ -2128,6 +2223,44 @@ CLIENT_JS = """
 const isServer = location.protocol.startsWith('http');
 let autoTimer = null;
 let busy = false;
+let activeSection = 'overview';
+const sectionTitles = {
+  overview: 'Обзор', portfolio: 'Основной портфель', iis: 'ИИС',
+  goals: 'План и цели', payments: 'Выплаты и лестница', history: 'История и настройки'
+};
+
+function showSection(id, updateHash=true, scroll=true) {
+  const sectionId = sectionTitles[id] ? id : 'overview';
+  activeSection = sectionId;
+  document.querySelectorAll('.page').forEach(page => { page.hidden = page.id !== `page-${sectionId}`; });
+  document.querySelectorAll('[data-section]').forEach(link => {
+    const active = link.dataset.section === sectionId;
+    link.classList.toggle('active', active);
+    if (active) link.setAttribute('aria-current', 'page');
+    else link.removeAttribute('aria-current');
+  });
+  const title = document.getElementById('sectionTitle');
+  if (title) title.textContent = sectionTitles[sectionId];
+  document.title = `${sectionTitles[sectionId]} — Инвест-дашборд`;
+  localStorage.setItem('invest_section', sectionId);
+  if (updateHash && location.hash !== `#${sectionId}`) history.replaceState(null, '', `#${sectionId}`);
+  if (scroll) window.scrollTo(0, 0);
+}
+
+function selectIISGroup(key, store=true) {
+  const panels = Array.from(document.querySelectorAll('[data-iis-panel]'));
+  if (!panels.length) return;
+  const valid = panels.some(panel => panel.dataset.iisPanel === key) ? key : 'all';
+  panels.forEach(panel => { panel.hidden = panel.dataset.iisPanel !== valid; });
+  document.querySelectorAll('[data-iis-group]').forEach(button => {
+    button.classList.toggle('active', button.dataset.iisGroup === valid);
+  });
+  if (store) localStorage.setItem('invest_iis_group', valid);
+}
+
+function saveIISPeriod(value) {
+  apiCall('/api/portfolio', {action: 'iis_period', days: parseInt(value, 10)});
+}
 
 function toast(msg, isErr=false) {
   const el = document.getElementById('toast');
@@ -2145,6 +2278,8 @@ async function syncDom() {
   if (nextApp) {
     document.getElementById('app').innerHTML = nextApp.innerHTML;
     initInteractiveCharts();
+    showSection(activeSection, false, false);
+    selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
     const sel = document.getElementById('autoSelect');
     if (sel) sel.value = localStorage.getItem('invest_autorefresh') || '0';
   }
@@ -2269,9 +2404,32 @@ function saveTinvest() {
   apiCall('/api/portfolio', {action: 'tinvest_save', token});
 }
 
+function selectedTinvestAccounts() {
+  return Array.from(document.querySelectorAll('input[name="tinvestAccount"]:checked'))
+    .map(input => input.value);
+}
+
+function refreshTinvestAccounts() {
+  apiCall('/api/portfolio', {action: 'tinvest_accounts'});
+}
+
+function saveTinvestAccounts() {
+  const accountIds = selectedTinvestAccounts();
+  if (!accountIds.length) return toast('Отметьте хотя бы один счёт', true);
+  const payments = document.getElementById('syncPayments');
+  apiCall('/api/portfolio', {action: 'tinvest_select', account_ids: accountIds,
+    sync_payments: payments ? payments.checked : true});
+}
+
 function syncTinvest(btn) {
   if (btn) { btn.disabled = true; btn.textContent = 'Синхронизация...'; }
-  apiCall('/api/portfolio', {action: 'tinvest_sync'});
+  const payments = document.getElementById('syncPayments');
+  apiCall('/api/portfolio', {action: 'tinvest_sync', account_ids: selectedTinvestAccounts(),
+    sync_payments: payments ? payments.checked : true});
+}
+
+function refreshPayments() {
+  apiCall('/api/portfolio', {action: 'tinvest_payments'});
 }
 
 function loadOps() {
@@ -2422,8 +2580,14 @@ function setAutoRefresh(sec) {
   }
 }
 
+window.addEventListener('hashchange', () => showSection(location.hash.slice(1), false, true));
 window.addEventListener('DOMContentLoaded', () => {
   initInteractiveCharts();
+  const hashSection = location.hash.slice(1);
+  const initialSection = sectionTitles[hashSection] ? hashSection :
+    (localStorage.getItem('invest_section') || 'overview');
+  showSection(initialSection, true, false);
+  selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
   const sel = document.getElementById('autoSelect');
   if (isServer) {
     document.querySelectorAll('.offline-only').forEach(el => el.style.display = 'none');
@@ -2445,14 +2609,14 @@ def build_coupons_section(active_rows, iis_type=1):
     """Прогноз купонного дохода раздельно по счетам.
 
     Брокерский счёт: НДФЛ 13% удерживается сразу с каждой выплаты.
-    ИИС-1 (тип А): выплаты приходят полностью, НДФЛ 13% — при закрытии с общего дохода.
-    ИИС-2 (тип Б) и ИИС-3: доход освобождён от НДФЛ (при соблюдении мин. срока).
+    На любом ИИС показано зачисление без текущего удержания; итоговый налог
+    при закрытии зависит от выбранной льготы и соблюдения условий счёта.
     """
     iis_tax_note = {
-        1: "без удержаний; НДФЛ 13% — при закрытии ИИС с общего дохода",
-        2: "без НДФЛ — тип Б освобождает доход",
-        3: "без НДФЛ при закрытии после мин. срока",
-    }.get(iis_type, "без удержаний")
+        1: "без текущего удержания; налог при закрытии рассчитает брокер",
+        2: "без текущего удержания; льгота действует при соблюдении условий",
+        3: "без текущего удержания; налог зависит от льгот и срока счёта",
+    }.get(iis_type, "без текущего удержания")
 
     annual_br = annual_iis = 0.0
     upcoming = []
@@ -2884,7 +3048,8 @@ def build_bond_analysis(active_rows, schedules, schedule_errors, dividends, toda
             maturities.append({"name": row["pos"].get("note") or row["q"]["name"],
                                "secid": row["q"]["secid"], "date": final_date,
                                "days": days, "amount": position_principal,
-                               "account": row["pos"].get("account", "broker")})
+                               "account": position_account_key(row["pos"]),
+                               "is_iis": position_is_iis(row["pos"])})
     for idx, ids in enumerate(bucket_positions):
         buckets[idx]["count"] = len(ids)
     maturities.sort(key=lambda x: x["date"])
@@ -2931,7 +3096,8 @@ def build_bond_analysis(active_rows, schedules, schedule_errors, dividends, toda
         key = date_s[:7]
         if key not in month_map or dividend.get("currency", "rub") != "rub":
             continue
-        pseudo_row = {"pos": {"account": dividend.get("account", "broker")}}
+        pseudo_row = {"pos": {"account": dividend.get("account", "broker"),
+                              "is_iis": dividend.get("is_iis")}}
         amount = float(dividend.get("total") or 0) * _income_tax_factor(pseudo_row)
         month_map[key]["dividend"] += amount
         month_map[key]["events"].append({
@@ -2974,6 +3140,15 @@ def build_bond_analysis(active_rows, schedules, schedule_errors, dividends, toda
             "duration_skipped": skipped, "covered": covered,
             "bond_value": bond_value, "weighted_duration": weighted_duration,
             "scenarios": scenarios, "schedule_errors": schedule_errors or {}}
+
+
+def iis_cashflow_metrics(analysis):
+    """Купоны и возврат тела раздельно; погашения не входят в средний доход."""
+    months = analysis.get("months") or []
+    coupon_total = sum(float(m.get("coupon") or 0) for m in months)
+    principal_total = sum(float(m.get("principal") or 0) for m in months)
+    return {"months": months, "coupon_total": coupon_total,
+            "principal_total": principal_total, "monthly_coupon": coupon_total / 12}
 
 
 def _bond_data_notes(analysis):
@@ -3148,7 +3323,7 @@ def build_cashflow_card(analysis, dividends_error=None):
                  'поэтому не считайте всю эту сумму прибылью.</p>'
                  '<p>Для брокерского счёта купоны и дивиденды уменьшены на 13% НДФЛ. '
                  'Для ИИС показано зачисление без текущего удержания; налог при закрытии '
-                 'ИИС-1 здесь не резервируется. Дивиденды включены только если уже '
+                 'здесь не резервируется и зависит от льгот. Дивиденды включены только если уже '
                  'объявлены; если даты выплаты нет, месяц определён по дате реестра.</p>'
                  '<p>Практическое действие: месяцы без поступлений должны покрываться '
                  'подушкой. Поступившие купоны и номинал можно направить в следующую '
@@ -3333,7 +3508,7 @@ def iis_info(iis_cfg, today):
         pluses = [
             "вычет 13% на взносы — до 52 000 ₽/год (со взносов до 400 000 ₽, нужен уплаченный НДФЛ)",
             "купоны и дивиденды приходят без удержаний; НДФЛ 13% — только при закрытии, со всего дохода",
-            "срок уже идёт с 2020 года — вычеты за прошлые взносы сохранены",
+            "условия вычета и минимальный срок зависят от даты и правил вашего счёта",
         ]
         minuses = [
             "выводить деньги нельзя — только закрыть счёт целиком",
@@ -3404,8 +3579,8 @@ def build_iis_card(iis_cfg, today, iis_value):
         pct = min(100, max(0, passed / total_days * 100))
         unlock_s = date_ru(info["unlock"])
         if info["days_left"] <= 0:
-            tax_note = ("При закрытии удержат НДФЛ 13% с дохода."
-                        if itype == 1 else "НДФЛ с дохода не будет.")
+            tax_note = ("При закрытии налог рассчитывается брокером по правилам ИИС-1."
+                        if itype == 1 else "Налог при закрытии зависит от льготы и соблюдения условий.")
             status = (
                 f'<div style="font-size:14px;margin-top:10px">✅ Минимальный срок '
                 f'({info["term_years"]} г.) истёк {unlock_s}. Деньги '
@@ -3457,6 +3632,243 @@ def build_delta_html(total, history, just_saved=False):
             f'<span class="muted">к снимку от {date_lbl}</span></div>')
 
 
+def _iis_account_groups(rows, pf):
+    active = [r for r in rows if not r.get("zero") and position_is_iis(r["pos"], pf)]
+    groups = [{"key": "all", "label": "Все ИИС", "account_key": None,
+               "rows": active, "cash": iis_cash(pf), "meta": {}}]
+    cfg = (pf or {}).get("tinvest") or {}
+    selected = set(_selected_account_ids(cfg))
+    meta_by_key = {}
+    for account in cfg.get("accounts") or []:
+        key = f"tinvest:{account.get('id')}"
+        if account.get("id") in selected and account_meta_is_iis(account):
+            meta_by_key[key] = account
+    for row in active:
+        key = position_account_key(row["pos"])
+        if key.startswith("tinvest:") and key not in meta_by_key:
+            meta_by_key[key] = {
+                "name": row["pos"].get("account_name") or key,
+                "openedDate": "", "is_iis": True}
+    for key, meta in meta_by_key.items():
+        account_rows = [r for r in active if position_account_key(r["pos"]) == key]
+        groups.append({"key": key, "label": meta.get("name") or key,
+                       "account_key": key, "rows": account_rows,
+                       "cash": account_cash(pf, key), "meta": meta})
+    manual_rows = [r for r in active if position_account_key(r["pos"]) == "iis"]
+    if manual_rows or account_cash(pf, "iis"):
+        groups.append({"key": "manual", "label": "Ручной учёт ИИС",
+                       "account_key": "iis", "rows": manual_rows,
+                       "cash": account_cash(pf, "iis"), "meta": {}})
+    return groups
+
+
+def _payments_by_position(rows, payments):
+    result = {row["idx"]: 0.0 for row in rows}
+    matched = 0.0
+    for payment in payments:
+        amount = float(payment.get("amount") or 0)
+        found = False
+        for row in rows:
+            pos = row["pos"]
+            uid_match = payment.get("instrumentUid") and \
+                payment.get("instrumentUid") == pos.get("tinvest_uid")
+            figi_match = payment.get("figi") and \
+                payment.get("figi") == pos.get("tinvest_figi")
+            if uid_match or figi_match:
+                result[row["idx"]] += amount
+                matched += amount
+                found = True
+                break
+        if not found:
+            continue
+    return result, matched, sum(float(p.get("amount") or 0) for p in payments) - matched
+
+
+def build_iis_account_panel(group, pf, today, bond_schedules, bond_schedule_errors,
+                            dividends, period_days):
+    rows = group["rows"]
+    key = group["account_key"]
+    flows = flows_for_contour((pf or {}).get("flows") or [], "iis", pf,
+                              account_key=key)
+    cutoff = today - datetime.timedelta(days=period_days) if period_days else None
+    period_flows = [f for f in flows if not cutoff or str(f.get("date", ""))[:10] >= cutoff.isoformat()]
+    contributed = sum(float(f.get("amount") or 0) for f in period_flows)
+    account_keys = [g["account_key"] for g in _iis_account_groups(rows, pf)
+                    if g["account_key"] and g["account_key"] != "iis"]
+    payments = tinvest_cached_payments(pf, account_keys)
+    if key:
+        payments = [p for p in payments if p.get("account_key") == key]
+    payments = [p for p in payments if not cutoff or str(p.get("date", ""))[:10] >= cutoff.isoformat()]
+    received, matched_payments, unmatched_payments = _payments_by_position(rows, payments)
+
+    paper_value = sum(float(r["value"]) for r in rows)
+    total = paper_value + group["cash"]
+    summary = (
+        '<div class="grid g4 iis-summary">'
+        f'<div class="card metric"><h2>Бумаги на ИИС</h2><div class="big">{fmt(paper_value)} ₽</div>'
+        '<p class="muted">Полная рыночная стоимость с НКД.</p></div>'
+        f'<div class="card metric"><h2>Свободные деньги</h2><div class="big">{fmt(group["cash"])} ₽</div>'
+        '<p class="muted">Только деньги этого контура.</p></div>'
+        f'<div class="card metric accent"><h2>Итого с кэшем</h2><div class="big">{fmt(total)} ₽</div>'
+        '<p class="muted">Бумаги и деньги без других счетов.</p></div>'
+        f'<div class="card metric"><h2>Внесено за период</h2><div class="big">{fmt(contributed)} ₽</div>'
+        '<p class="muted">Пополнения минус выводы; это не прибыль.</p></div></div>')
+
+    body = []
+    clean_total = nkd_total = pnl_total = basis_total = 0.0
+    for row in sorted(rows, key=lambda item: -item["value"]):
+        pos, q = row["pos"], row.get("q")
+        if not q:
+            continue
+        qty = float(pos.get("qty") or 0)
+        clean = (float(q.get("price_rub") or 0) if q.get("kind") == "bond"
+                 else float(q.get("price") or 0)) * qty
+        nkd = float(q.get("nkd") or 0) * qty if q.get("kind") == "bond" else 0.0
+        payment = received.get(row["idx"], 0.0)
+        pnl = row.get("pnl_rub")
+        result = (pnl or 0.0) + payment if pnl is not None or payment else None
+        pct = result / row["cost_basis"] * 100 if result is not None and row.get("cost_basis") else None
+        clean_total += clean
+        nkd_total += nkd
+        if pnl is not None:
+            pnl_total += pnl
+            basis_total += float(row.get("cost_basis") or 0)
+        name = html_mod.escape(str(pos.get("note") or q.get("name") or pos.get("query")))
+        pnl_html = "—" if pnl is None else f'{pnl:+,.0f} ₽'.replace(',', ' ')
+        result_html = "—" if result is None else f'{result:+,.0f} ₽'.replace(',', ' ')
+        if pct is not None:
+            result_html += f'<span class="muted">{pct:+.1f}%</span>'
+        body.append(
+            f'<tr><td><strong>{name}</strong><span class="muted">{html_mod.escape(str(pos.get("query")))}</span></td>'
+            f'<td class="num">{qty:g}</td><td class="num">{fmt(clean)} ₽</td>'
+            f'<td class="num">{fmt(nkd) if nkd else "—"}</td>'
+            f'<td class="num">{pnl_html}</td><td class="num">{fmt(payment) if payment else "—"}</td>'
+            f'<td class="num">{result_html}</td></tr>')
+    if body:
+        total_result = pnl_total + matched_payments
+        total_pct = total_result / basis_total * 100 if basis_total else None
+        table = (
+            '<p class="muted">Изменение цены — по чистой стоимости без НКД. НКД виден отдельно. '
+            'Общий результат = переоценка + исполненные купоны и дивиденды за выбранный период.</p>'
+            '<div class="muted scroll-hint">Таблицу можно прокрутить по горизонтали →</div>'
+            '<div class="table-scroll"><table class="iis-table"><thead><tr><th>Бумага</th>'
+            '<th class="num">Кол-во</th><th class="num">Чистая стоимость</th><th class="num">НКД</th>'
+            '<th class="num">Изменение цены</th><th class="num">Купоны / дивиденды</th>'
+            '<th class="num">Общий результат</th></tr></thead><tbody>' + "".join(body) +
+            f'</tbody></table></div><div class="coupon-stats"><div><div class="muted">Итог по открытым позициям</div>'
+            f'<div class="analysis-value">{total_result:+,.0f} ₽'.replace(',', ' ')
+            + (f'<span class="muted"> · {total_pct:+.1f}%</span>' if total_pct is not None else "")
+            + '</div></div></div>'
+            '<details class="help-details"><summary>Как читать результат</summary><div class="help-copy">'
+            'Результат относится к открытым позициям и полученным выплатам за период. Налог на ИИС '
+            'рассчитывается брокером при закрытии счёта и зависит от выбранных налоговых льгот.'
+            '</div></details>')
+    else:
+        table = '<div class="card"><p class="muted">В этой группе пока нет бумаг с котировками.</p></div>'
+    if unmatched_payments > 0:
+        table += (f'<p class="muted">Ещё выплаты, которые не удалось сопоставить открытым позициям: '
+                  f'{fmt(unmatched_payments)} ₽. Они не добавлены в результат по бумагам.</p>')
+
+    ytm = weighted_bond_ytm(rows)
+    stock_value = sum(float(r["value"]) for r in rows
+                      if r.get("q") and r["q"].get("kind") != "bond")
+    other_share = (stock_value + group["cash"]) / total if total else 0.0
+    ytm_value = f'{ytm["ytm"]:.2f}%' if ytm["ytm"] is not None else "—"
+    ytm_html = (
+        '<div class="card analytic-card"><h2>Доходность облигаций ИИС к погашению</h2>'
+        f'<div class="analysis-value">{ytm_value}</div>'
+        f'<p class="muted">Средневзвешенная YTM по вложениям. Охват: {ytm["coverage"]:.0%} '
+        f'стоимости облигаций. Акции, фонды и кэш: {other_share:.0%} счёта отдельно, '
+        'в этот процент они не входят.</p><details class="help-details"><summary>Как пользоваться</summary>'
+        '<div class="help-copy">Это модельный ориентир при удержании облигаций до погашения '
+        'и выполнении эмитентом выплат. Бумаги без известной YTM не выдумываются: их доля видна '
+        'в охвате.</div></details></div>')
+
+    history = load_contour_history("iis", pf, account_key=key)
+    dietz = modified_dietz_for_history(history, flows, today=today)
+    if dietz.get("ok"):
+        period = dietz.get("period_days", dietz["days"])
+        period_note = "12 месяцев" if dietz.get("full_period") else f"доступный период: {period} дн."
+        dietz_value = f'{dietz["portfolio_total"]:+.2f}%'
+        dietz_note = (f'Modified Dietz за {period_note}. Пополнения и выводы учтены как потоки, '
+                      'а не как прибыль.')
+    else:
+        dietz_value = "—"
+        dietz_note = dietz.get("reason", "Недостаточно снимков")
+    dietz_html = (
+        '<div class="card analytic-card"><h2>Фактическая доходность за 12 мес</h2>'
+        f'<div class="analysis-value">{dietz_value}</div><p class="muted">{html_mod.escape(dietz_note)}</p>'
+        '<details class="help-details"><summary>Как пользоваться</summary><div class="help-copy">'
+        'Показатель учитывает снимки стоимости и денежные потоки этого ИИС. Если истории меньше '
+        'года, рядом указан фактически доступный срок. Пополнение счёта само по себе не увеличивает '
+        'доходность.</div></details></div>')
+
+    account_dividends = [d for d in dividends or []
+                         if position_is_iis({"account": d.get("account", "broker"),
+                                             "is_iis": d.get("is_iis")}, pf)
+                         and (not key or d.get("account", "broker") == key)]
+    analysis = build_bond_analysis(rows, bond_schedules or {}, bond_schedule_errors or {},
+                                   account_dividends, today)
+    cashflow = iis_cashflow_metrics(analysis)
+    max_coupon = max([m["coupon"] for m in cashflow["months"]] + [1.0])
+    bars = "".join(
+        f'<div class="cashflow-bar" title="{html_mod.escape(m["label"])}: {fmt(m["coupon"])} ₽">'
+        f'<div><i style="height:{m["coupon"] / max_coupon * 100:.1f}%"></i></div>'
+        f'<span>{html_mod.escape(m["label"].split()[0][:3])}</span><b>{fmt(m["coupon"])}</b></div>'
+        for m in cashflow["months"])
+    cashflow_html = (
+        '<div class="card analytic-card"><h2>Средний купонный поток в месяц</h2>'
+        f'<div class="analysis-value">≈ {fmt(cashflow["monthly_coupon"])} ₽</div>'
+        f'<p class="muted">Ожидаемые купоны за 12 месяцев: {fmt(cashflow["coupon_total"])} ₽. '
+        'На ИИС показано зачисление без ежемесячного удержания 13%; налог при закрытии '
+        'зависит от льгот.</p><details class="help-details"><summary>Что входит</summary>'
+        '<div class="help-copy">Среднее помогает планировать, но выплаты неровномерны. '
+        'Возврат номинала сюда не включён.</div></details></div>')
+    principal_html = (
+        f'<div class="info-note"><b>Ожидаемые погашения за 12 мес: {fmt(cashflow["principal_total"])} ₽.</b> '
+        'Это возврат тела, а не доход. В купонный поток и среднемесячную сумму они не включены.</div>'
+        f'<div class="cashflow-chart" aria-label="Ожидаемые купоны по месяцам">{bars}</div>')
+
+    opened = str(group.get("meta", {}).get("openedDate") or "")
+    opened_note = f'Открыт: {date_ru(opened)}. ' if opened else ""
+    return (
+        f'<div class="iis-panel" data-iis-panel="{html_mod.escape(group["key"], quote=True)}"'
+        + ('' if group["key"] == "all" else ' hidden') + '>'
+        f'<p class="muted">{html_mod.escape(opened_note)}Налоговый тип и льготы проверяйте в кабинете брокера.</p>'
+        f'{summary}<div class="card"><h2>Позиции и результат</h2>{table}</div>'
+        f'<div class="grid g3 analytics-grid">{ytm_html}{dietz_html}{cashflow_html}</div>'
+        f'<div class="card"><h2>Купоны по месяцам и возврат номинала</h2>{principal_html}</div></div>')
+
+
+def build_iis_section(rows, pf, today, bond_schedules, bond_schedule_errors, dividends,
+                      legacy_iis_card):
+    groups = _iis_account_groups(rows, pf)
+    try:
+        period_days = int(((pf or {}).get("tinvest") or {}).get("iis_period_days", 365))
+    except (TypeError, ValueError):
+        period_days = 365
+    if period_days not in (0, 90, 365):
+        period_days = 365
+    options = "".join(
+        f'<option value="{value}"{" selected" if value == period_days else ""}>{label}</option>'
+        for value, label in ((90, "90 дней"), (365, "12 месяцев"), (0, "Вся история")))
+    tabs = "".join(
+        f'<button type="button" data-iis-group="{html_mod.escape(g["key"], quote=True)}" '
+        f'class="{"active" if g["key"] == "all" else ""}" '
+        f'onclick="selectIISGroup(this.dataset.iisGroup)">{html_mod.escape(g["label"])}</button>'
+        for g in groups)
+    panels = "".join(build_iis_account_panel(
+        g, pf, today, bond_schedules, bond_schedule_errors, dividends, period_days)
+        for g in groups)
+    return (
+        '<div class="page-intro"><div><h2>ИИС отдельно от основного портфеля</h2>'
+        '<p class="muted">Суммы в режиме «Все ИИС» складываются, бумаги разных счетов не объединяются.</p></div>'
+        f'<label class="muted">Период результата <select id="iisPeriod" onchange="saveIISPeriod(this.value)">{options}</select></label></div>'
+        f'<div class="subtabs iis-tabs" role="group" aria-label="Счета ИИС">{tabs}</div>'
+        f'{panels}<details class="card"><summary>Ручные параметры ИИС и налоговые правила</summary>'
+        f'{legacy_iis_card}</details>')
+
+
 def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, history,
                        just_saved=False, iis_cfg=None, pf=None,
                        imoex=None, imoex_error=None, last_refresh=None,
@@ -3464,14 +3876,19 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
                        operations=None, ops_error=None, dividends=None,
                        dividends_error=None, bond_schedules=None,
                        bond_schedule_errors=None):
-    active_rows = [r for r in rows if not r.get("zero")]
+    all_active_rows = [r for r in rows if not r.get("zero")]
+    main_rows = rows_for_contour(rows, "broker", pf)
+    active_rows = rows_for_contour(all_active_rows, "broker", pf)
     total = sum(r["value"] for r in active_rows) + cash
+    iis_total = sum(r["value"] for r in all_active_rows
+                    if position_is_iis(r["pos"], pf)) + iis_cash(pf)
+    all_total = sum(r["value"] for r in all_active_rows) + sum(cash_components(pf).values())
     profile = profile_settings(pf)
     if iis_cfg is None and pf:
         iis_cfg = pf.get("iis")
     cushion_target = profile["cushion_target"]
-    iis_value = sum(r["value"] for r in active_rows
-                    if position_is_iis(r["pos"]))
+    iis_value = sum(r["value"] for r in all_active_rows
+                    if position_is_iis(r["pos"], pf))
     iis_type = iis_info(iis_cfg, today)["type"]
 
     # Суммарный P&L по позициям, где указана средняя цена
@@ -3532,7 +3949,7 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
         for i, (k, v) in enumerate(sector_items)) if total else ""
 
     trs = []
-    for r in sorted(rows, key=lambda x: (-x["value"], x["idx"])):
+    for r in sorted(main_rows, key=lambda x: (-x["value"], x["idx"])):
         pos, q, idx = r["pos"], r["q"], r["idx"]
         note = html_mod.escape(str(pos.get("note") or pos["query"]))
         acc = ('<span class="badge iis">ИИС</span>'
@@ -3633,11 +4050,12 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
         f'<td class="num server-only"></td></tr>')
 
     positions_table = (
-        '<table><tr><th>Бумага</th><th>Сектор</th><th class="num">Кол-во</th>'
-        '<th class="num">Ср. цена</th><th class="num">Цена</th>'
-        '<th class="num">Стоимость</th><th class="num">P&amp;L</th>'
-        '<th class="num">Доля</th><th class="num server-only"></th></tr>'
-        f'{"".join(trs)}</table>')
+        '<div class="muted scroll-hint">Таблицу можно прокрутить по горизонтали →</div>'
+        '<div class="table-scroll"><table class="positions-main"><thead><tr><th>Бумага</th>'
+        '<th>Сектор</th><th class="num">Кол-во</th><th class="num">Ср. цена</th>'
+        '<th class="num">Цена</th><th class="num">Стоимость</th><th class="num">P&amp;L</th>'
+        '<th class="num">Доля</th><th class="num server-only"></th></tr></thead><tbody>'
+        f'{"".join(trs)}</tbody></table></div>')
 
     spent = sum(c for _, _, c in plan)
     plan_html = "".join(
@@ -3649,12 +4067,14 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
         + "</div>"
         for step, text, cost in plan)
 
-    coupons_html = build_coupons_section(active_rows, iis_type=iis_type)
-    dividends_html = build_dividends_card(active_rows, dividends or [], dividends_error)
+    coupons_html = build_coupons_section(all_active_rows, iis_type=iis_type)
+    dividends_html = build_dividends_card(all_active_rows, dividends or [], dividends_error)
     bond_planning_html = build_bond_planning_section(
-        active_rows, bond_schedules or {}, bond_schedule_errors or {}, dividends or [],
-        dividends_error, today, total)
+        all_active_rows, bond_schedules or {}, bond_schedule_errors or {}, dividends or [],
+        dividends_error, today, all_total)
     iis_card_html = build_iis_card(iis_cfg, today, iis_value)
+    iis_section_html = build_iis_section(
+        rows, pf, today, bond_schedules, bond_schedule_errors, dividends, iis_card_html)
     last_snapshot = None
     if history:
         try:
@@ -3664,9 +4084,15 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
     profile_html = build_profile_card(
         profile, schedule=schedule_settings(pf),
         last_snapshot=last_snapshot, last_refresh=last_refresh)
-    advice = allocation_advice(rows, cash, profile, iis_cfg=iis_cfg)
+    advice = allocation_advice(main_rows, cash, profile, iis_cfg=iis_cfg)
     advice_html = "".join(f"<li>{html_mod.escape(item)}</li>" for item in advice)
-    benchmark_html = build_benchmark_section(history, profile, imoex or {}, imoex_error,
+    main_profile = dict(profile)
+    main_flows = flows_for_contour(profile["flows"], "broker", pf)
+    main_flow_ids = {id(flow) for flow in main_flows}
+    main_profile["flows"] = [dict(flow, _pf_index=idx)
+                             for idx, flow in enumerate(profile["flows"])
+                             if id(flow) in main_flow_ids]
+    benchmark_html = build_benchmark_section(history, main_profile, imoex or {}, imoex_error,
                                              key_rate=key_rate)
     candles_html = build_candles_card(active_rows, candles or {})
     fundamentals_html = build_fundamentals_card(fundamentals or [])
@@ -3687,7 +4113,9 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
     hist_points = [(ts, total_) for ts, total_ in history]  # полная дата для подсказок
     history_html = line_svg(hist_points)
     snapshot_rows = ""
+    history_totals = dict(history)
     for run_id, ts, snap_total, snap_cash in load_snapshots():
+        snap_total = history_totals.get(ts, snap_total)
         ts_label = datetime_ru(ts, seconds=True)
         snapshot_rows += (
             f'<tr><td>{html_mod.escape(str(ts_label))}</td>'
@@ -3715,111 +4143,148 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
                 f'при лимите {profile["max_sector_weight"]:.0%} — новыми деньгами '
                 f'не докупать, разбавлять другими покупками.</div>')
 
+    main_performance = modified_dietz_for_history(history, main_profile["flows"], today=today)
+    main_performance_html = (
+        f'{main_performance["portfolio_total"]:+.2f}%' if main_performance.get("ok") else "—")
+    main_paper = total - cash
+    history_note = (
+        'Сравнение построено по единому основному контуру из run_items: старые позиции ИИС '
+        'исключены задним числом, поэтому на дате перехода нет искусственного обвала. '
+        'В старых снимках кэш относится к основному счёту; раздельный кэш ИИС доступен '
+        'с первого снимка новой версии.')
+
     return f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
 <title>Инвест-дашборд · {today:%d-%m-%Y}</title><style>{CSS}</style></head>
-<body><div id="app" class="wrap">
-<div class="topbar">
-  <div>
-    <h1>Инвест-дашборд</h1>
+<body>
+<a class="skip-link" href="#content">К содержимому</a>
+<nav class="section-nav" aria-label="Разделы дашборда">
+  <div class="brand"><strong>Мой капитал</strong><span>инвест-дашборд</span></div>
+  <div class="nav-links">
+    <a href="#overview" data-section="overview">Обзор</a>
+    <a href="#portfolio" data-section="portfolio">Основной портфель</a>
+    <a href="#iis" data-section="iis">ИИС</a>
+    <a href="#goals" data-section="goals">План и цели</a>
+    <a href="#payments" data-section="payments">Выплаты и лестница</a>
+    <a href="#history" data-section="history">История и настройки</a>
+  </div>
+  <p class="nav-note">Спокойный учёт. Счета и потоки раздельно.</p>
+</nav>
+<div id="app" class="wrap">
+<div class="topbar" id="content">
+  <div><h1 id="sectionTitle">Обзор</h1>
     <div class="sub">Обновлено {datetime.datetime.now():%d-%m-%Y %H:%M:%S} ·
-    данные MOEX ISS · снимков в базе: {len(history)}</div>
-  </div>
+    данные MOEX ISS · снимков в базе: {len(history)}</div></div>
   <div class="controls server-only">
-    <button class="primary" onclick="refreshQuotes(this)">↻ Обновить данные</button>
+    <button class="primary" onclick="refreshQuotes(this)">Обновить данные</button>
     <select id="autoSelect" onchange="setAutoRefresh(parseInt(this.value,10))" title="Автообновление данных">
-      <option value="0">Авто: выкл</option>
-      <option value="60">Авто: 1 мин</option>
-      <option value="300">Авто: 5 мин</option>
-      <option value="900">Авто: 15 мин</option>
+      <option value="0">Авто: выкл</option><option value="60">Авто: 1 мин</option>
+      <option value="300">Авто: 5 мин</option><option value="900">Авто: 15 мин</option>
     </select>
-    <button onclick="saveSnapshot(this)">💾 Снимок в БД</button>
+    <button onclick="saveSnapshot(this)">Снимок в БД</button>
   </div>
 </div>
 
-<div class="grid g5">
-  <div class="card"><h2>Портфель</h2>
-    <div class="big">{fmt(total)} ₽</div>
-    {total_pnl_html}
-    {delta_html}
-    <div class="muted server-only" style="margin-top:8px;display:flex;gap:6px;align-items:center">
-      Кэш: <input id="cashInput" type="number" step="any" min="0" value="{cash:.0f}" style="width:86px;padding:3px 6px">
-      <button onclick="updateCash()" style="padding:3px 8px">OK</button>
-    </div>
+<section class="page" id="page-overview" data-title="Обзор">
+  <div class="page-intro"><div><h2>Ваши деньги под контролем</h2>
+    <p class="muted">Общий итог и быстрый переход к каждому контуру.</p></div></div>
+  <div class="hero-card"><span class="muted">Капитал на всех счетах</span>
+    <div class="hero-value">{fmt(all_total)} ₽</div>
+    <span class="muted">Бумаги и свободные деньги. Пополнения не считаются доходом.</span></div>
+  <div class="grid g2">
+    <a class="card account-card" href="#portfolio"><h2>Основной портфель</h2>
+      <div class="big">{fmt(total)} ₽</div>{total_pnl_html}{delta_html}
+      <p class="muted">Бумаги {fmt(main_paper)} ₽ · кэш {fmt(cash)} ₽</p></a>
+    <a class="card account-card iis-accent" href="#iis"><h2>ИИС</h2>
+      <div class="big">{fmt(iis_total)} ₽</div>
+      <p class="muted">Бумаги {fmt(iis_value)} ₽ · кэш {fmt(iis_cash(pf))} ₽</p>
+      <p class="muted">Позиции разных ИИС не объединяются.</p></a>
   </div>
-  <div class="card"><h2>Новые деньги</h2>
-    <div class="big" style="color:#34d399">{fmt(amount)} ₽</div>
-    <div class="server-only" style="margin-top:8px">
-      <input id="amountInput" class="amount-input" type="number" step="any" min="0" value="{amount:.0f}" style="width:100%;box-sizing:border-box">
-      <button onclick="updateAmount()" style="padding:6px 10px;margin-top:7px;width:100%">Пересчитать</button>
-    </div>
+  <div class="grid g4">
+    <div class="card metric"><h2>Подушка · основной контур</h2><div class="big">{fmt(liquid)} ₽</div>
+      <div class="bar"><i style="width:{cushion_pct:.0f}%;background:#34d399"></i></div>
+      <p class="muted">{cushion_pct:.0f}% цели {fmt(cushion_target)} ₽ · LQDT + кэш</p></div>
+    <div class="card metric"><h2>План на месяц</h2><div class="big">{fmt(spent)} ₽</div>
+      <p class="muted">Из новых {fmt(amount)} ₽. Основной план и отдельная строка ИИС.</p>
+      <a href="#goals">Открыть план</a></div>
+    <div class="card metric"><h2>Доходность основного</h2><div class="big">{main_performance_html}</div>
+      <p class="muted">Modified Dietz за доступный период до 12 месяцев.</p></div>
+    {key_rate_card}
+  </div>{warn}
+</section>
+
+<section class="page" id="page-portfolio" data-title="Основной портфель" hidden>
+  <div class="page-intro"><div><h2>Основной портфель</h2>
+    <p class="muted">Обычные счёта и ручные позиции broker. ИИС сюда не входит.</p></div></div>
+  <div class="grid g4">
+    <div class="card metric"><h2>Стоимость с кэшем</h2><div class="big">{fmt(total)} ₽</div>{total_pnl_html}</div>
+    <div class="card metric"><h2>Свободные деньги</h2><div class="big">{fmt(cash)} ₽</div>
+      <div class="inline-form server-only"><input id="cashInput" type="number" step="any" min="0" value="{cash:.0f}">
+      <button onclick="updateCash()">Сохранить</button></div></div>
+    <div class="card metric"><h2>Доходность за 12 мес</h2><div class="big">{main_performance_html}</div>
+      <p class="muted">Пополнения не считаются прибылью.</p></div>
   </div>
-  <div class="card"><h2>К покупке по плану</h2>
-    <div class="big" style="color:#5b8def">{fmt(spent)} ₽</div>
-    <div class="muted server-only" style="margin-top:8px;display:flex;gap:6px;align-items:center">
-      Комиссия: <input id="feeInput" type="number" step="0.01" min="0" max="10" value="{fee_pct:g}" style="width:68px;padding:3px 6px">%
-      <button onclick="updateFee()" style="padding:3px 8px">OK</button>
-    </div>
-  </div>
-  <div class="card"><h2>Подушка (цель {fmt(cushion_target)} ₽)</h2>
-    <div class="big">{fmt(liquid)} ₽</div>
-    <div class="bar" style="margin-top:10px"><i style="width:{cushion_pct:.0f}%;
-    background:#34d399"></i></div>
-    <div class="muted" style="margin-top:6px">{cushion_pct:.0f}% цели ·
-    LQDT {fmt(lqdt_value)} ₽ + кэш {fmt(cash)} ₽</div></div>
-  {key_rate_card}
-</div>
-{warn}
-<div class="grid g2">
-  <div class="card"><h2>Структура портфеля</h2>
-    <div style="display:flex;gap:20px;align-items:center;flex-wrap:wrap">
+  <div class="grid g2">
+    <div class="card"><h2>Структура портфеля</h2><div class="allocation">
       {donut_svg(class_items)}<div class="legend">{legend}</div></div></div>
-  <div class="card"><h2>Сектора</h2>{sec_bars}</div>
-</div>
+    <div class="card"><h2>Сектора</h2>{sec_bars}</div>
+  </div>
+  <div class="card"><h2>Базовые рекомендации</h2><ul class="rem">{advice_html}</ul></div>
+  <div class="card"><h2>Позиции основного контура</h2>{positions_table}
+    <form class="inline-form server-only" onsubmit="addPos(event)">
+      <input id="addQuery" placeholder="Тикер / ISIN (напр. SBER)" required>
+      <input id="addQty" type="number" step="any" min="0" placeholder="Кол-во" required>
+      <input id="addAvgPrice" type="number" step="any" min="0" placeholder="Ср. цена (₽)">
+      <select id="addAccount"><option value="broker">Обычный счёт</option><option value="iis">Ручной ИИС</option></select>
+      <input id="addNote" placeholder="Название (пусто = с MOEX)">
+      <button type="submit" class="primary">Добавить позицию</button></form></div>
+  {candles_html}{fundamentals_html}
+</section>
 
-<div class="grid g2">
-  {profile_html}
-  <div class="card"><h2>Базовые рекомендации</h2>
-    <ul class="rem">{advice_html}</ul></div>
-</div>
+<section class="page" id="page-iis" data-title="ИИС" hidden>{iis_section_html}</section>
 
-<div class="grid" style="margin-top:16px">
-  <div class="card"><h2>План на {fmt(amount)} ₽</h2>
-    <div class="plan">{plan_html}</div></div>
-  {bond_planning_html}
+<section class="page" id="page-goals" data-title="План и цели" hidden>
+  <div class="page-intro"><div><h2>План и цели</h2>
+    <p class="muted">Новые деньги распределяются по основному контуру; взнос ИИС остаётся отдельным шагом.</p></div></div>
+  <div class="grid g3">
+    <div class="card"><h2>Новые деньги</h2><div class="big">{fmt(amount)} ₽</div>
+      <div class="server-only"><input id="amountInput" class="amount-input" type="number" step="any" min="0" value="{amount:.0f}">
+      <button onclick="updateAmount()">Пересчитать</button></div></div>
+    <div class="card"><h2>К покупке по плану</h2><div class="big">{fmt(spent)} ₽</div>
+      <p class="muted">План — порядок действий, а не торговый сигнал.</p></div>
+    <div class="card"><h2>Комиссия в расчёте</h2><div class="big">{fee_pct:g}%</div>
+      <div class="inline-form server-only"><input id="feeInput" type="number" step="0.01" min="0" max="10" value="{fee_pct:g}">
+      <button onclick="updateFee()">Сохранить</button></div></div>
+  </div>
+  <div class="card"><h2>План на {fmt(amount)} ₽</h2><div class="plan">{plan_html}</div></div>
+  <div class="card"><h2>Напоминания</h2><ul class="rem">{rem_html}</ul></div>
+</section>
+
+<section class="page" id="page-payments" data-title="Выплаты и лестница" hidden>
+  <div class="page-intro"><div><h2>Выплаты и лестница</h2>
+    <p class="muted">Общий контур: основной портфель и ИИС с подписями. Налоговый режим учитывается по каждой позиции.</p></div></div>
   <div class="card"><h2>Купоны по облигациям</h2>{coupons_html}</div>
   <div class="card"><h2>Дивиденды и общий пассивный доход</h2>{dividends_html}</div>
-  {iis_card_html}
-  <div class="card">
-    <h2>Позиции</h2>
-    {positions_table}
-    <form class="inline-form server-only" onsubmit="addPos(event)">
-      <input id="addQuery" placeholder="Тикер / ISIN (напр. SBER)" required style="flex:1;min-width:140px">
-      <input id="addQty" type="number" step="any" min="0" placeholder="Кол-во" required style="width:85px">
-      <input id="addAvgPrice" type="number" step="any" min="0" placeholder="Ср. цена (₽)" style="width:110px">
-      <select id="addAccount">
-        <option value="broker">Обычный счёт</option>
-        <option value="iis">ИИС</option>
-      </select>
-      <input id="addNote" placeholder="Название (пусто = с MOEX)" style="flex:1;min-width:140px">
-      <button type="submit" class="primary">+ Добавить</button>
-    </form>
-  </div>
-  {candles_html}
-  {fundamentals_html}
+  {bond_planning_html}
+</section>
+
+<section class="page" id="page-history" data-title="История и настройки" hidden>
+  <div class="page-intro"><div><h2>История и настройки</h2>
+    <p class="muted">Результат основного контура, операции всех выбранных счетов и локальные данные.</p></div></div>
+  <div class="info-note">{history_note}</div>
   {benchmark_html}
-  {broker_html}
   {deals_html}
-  <div class="card"><h2>История стоимости портфеля</h2>{history_html}{history_management}</div>
-  <div class="card"><h2>Напоминания</h2><ul class="rem">{rem_html}</ul></div>
-</div>
+  <div class="card"><h2>История стоимости основного портфеля</h2>{history_html}{history_management}</div>
+  <details class="card settings-block" open><summary><h2>Синхронизация с брокером</h2></summary>{broker_html}</details>
+  <details class="card settings-block"><summary><h2>Профиль, лимиты и автоматика</h2></summary>{profile_html}</details>
+</section>
 
 <div class="footer">Калькулятор дисциплины, а не индивидуальная
 инвестрекомендация · котировки MOEX ISS · портфель.db</div>
 </div>
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
 <script>{CLIENT_JS}</script>
 </body></html>"""
 
@@ -4304,8 +4769,6 @@ def tinvest_sync(pf, token=None):
             if not cfg.get("account_id"):
                 raise
     selected = _selected_account_ids(cfg)
-    if not selected and cfg.get("accounts"):
-        selected = [cfg["accounts"][0]["id"]]
     if not selected:
         raise ValueError("Выберите хотя бы один счёт для синхронизации")
     cfg["selected_account_ids"] = selected
@@ -4609,7 +5072,8 @@ def tinvest_dividends(rows, pf, force=False):
                 qty = float(row["pos"].get("qty") or 0)
                 result.append({
                     "secid": q["secid"], "name": row["pos"].get("note") or q["name"],
-                    "account": row["pos"].get("account", "broker"), "qty": qty,
+                    "account": position_account_key(row["pos"]),
+                    "is_iis": position_is_iis(row["pos"]), "qty": qty,
                     "amount": amount, "currency": currency,
                     "record_date": record_date,
                     "last_buy_date": _api_date(event.get("lastBuyDate")),
@@ -4831,25 +5295,53 @@ def build_broker_card(pf):
     cfg = (pf or {}).get("tinvest") or {}
     has_token = bool(cfg.get("token")) or bool(os.environ.get("TINVEST_TOKEN"))
     last = datetime_ru(cfg.get("last_sync"), seconds=True) if cfg.get("last_sync") else "—"
-    acc = cfg.get("account_id") or "авто (первый счёт)"
     placeholder = "Токен сохранён — введите новый для замены" if has_token else "Вставьте read-only токен"
+    selected = set(_selected_account_ids(cfg))
+    account_rows = []
+    for account in cfg.get("accounts") or []:
+        account_id = str(account.get("id") or "")
+        checked = " checked" if account_id in selected else ""
+        name = html_mod.escape(str(account.get("name") or account_id))
+        type_label = html_mod.escape(str(account.get("type_label")
+                                         or tinvest_account_type_label(account)))
+        opened = date_ru(account.get("openedDate")) if account.get("openedDate") else "—"
+        account_rows.append(
+            '<label class="broker-account">'
+            f'<input type="checkbox" name="tinvestAccount" value="{html_mod.escape(account_id, quote=True)}"{checked}>'
+            f'<span><strong>{name}</strong><small>{type_label} · открыт {html_mod.escape(opened)}'
+            f' · {html_mod.escape(str(account.get("type") or "тип не указан"))}</small></span></label>')
+    accounts_html = ("".join(account_rows) if account_rows else
+                     '<p class="muted">Список счетов появится после сохранения токена или нажатия '
+                     '«Получить счета».</p>')
+    selected_names = [str(a.get("name") or a.get("id")) for a in cfg.get("accounts") or []
+                      if str(a.get("id")) in selected]
+    acc = ", ".join(selected_names) or cfg.get("account_id") or "не выбран"
+    sync_payments = " checked" if cfg.get("sync_payments", True) else ""
+    payment_times = [str(c.get("cached_at") or "") for c in (cfg.get("payments_cache") or {}).values()
+                     if c.get("cached_at")]
+    payments_last = datetime_ru(max(payment_times), seconds=True) if payment_times else "—"
     return (
-        '<div class="card"><h2>Брокер: Т-Инвестиции</h2>'
-        '<div class="muted">Нужен токен <b>read-only</b> (выпускается в кабинете '
-        'Т-Инвестиций / developer.tbank.ru): с ним программа только <b>читает</b> '
-        'портфель и операции — торговать и выводить деньги невозможно. '
-        'Токен хранится локально в портфель.json, никуда не отправляется, кроме API брокера. '
-        'ИИС другого брокера добавляйте вручную, как раньше.</div>'
-        '<div class="inline-form server-only" style="margin-top:8px">'
-        f'<input id="tinvestToken" type="password" placeholder="{placeholder}" '
-        'style="flex:1;min-width:200px" autocomplete="off">'
+        '<div class="card"><h2>Брокер: Т-Инвестиции · только чтение</h2>'
+        '<div class="muted">Токен read-only позволяет только читать портфель и операции. '
+        'Он хранится локально в портфель.json и отправляется только в API брокера. '
+        'Ручные позиции broker и iis не удаляются; совпадающий ручной дубль заменяется '
+        'только на реально синхронизируемом обычном счёте.</div>'
+        '<div class="inline-form server-only">'
+        f'<input id="tinvestToken" type="password" placeholder="{placeholder}" autocomplete="off">'
         '<button onclick="saveTinvest()">Сохранить токен</button>'
-        '<button class="primary" onclick="syncTinvest(this)">⇅ Синхронизировать</button></div>'
-        f'<div class="muted" style="margin-top:6px">Счёт: {html_mod.escape(str(acc))} · '
-        f'последняя синхронизация: {html_mod.escape(str(last))}. '
-        'Совпадающие ручные позиции обычного счёта заменяются данными брокера '
-        '(без задвоения); ИИС и другие счета не трогаются. Кэш ₽ обновляется из API. '
-        'Вводы/выводы автоматически попадают в потоки для сравнения с IMOEX.</div></div>')
+        '<button onclick="refreshTinvestAccounts()">Получить счета</button></div>'
+        '<fieldset class="broker-accounts"><legend>Счета для синхронизации</legend>'
+        f'{accounts_html}</fieldset>'
+        '<label class="sync-payments server-only"><input id="syncPayments" type="checkbox"'
+        f'{sync_payments}> Обновлять историю исполненных купонов и дивидендов при синхронизации</label>'
+        '<div class="inline-form server-only">'
+        '<button onclick="saveTinvestAccounts()">Сохранить выбор</button>'
+        '<button class="primary" onclick="syncTinvest(this)">Синхронизировать выбранные</button>'
+        '<button onclick="refreshPayments()">Обновить выплаты</button></div>'
+        f'<div class="muted">Выбрано: {html_mod.escape(str(acc))} · последняя синхронизация: '
+        f'{html_mod.escape(str(last))} · кэш выплат: {html_mod.escape(str(payments_last))}. '
+        'Позиции и кэш каждого счёта заменяются отдельно. Вводы и выводы получают account_key '
+        'и не смешиваются между основным портфелем и ИИС.</div></div>')
 
 
 def build_deals_card(operations, manual_deals, ops_error=None, days=90):
@@ -4903,9 +5395,11 @@ def build_deals_card(operations, manual_deals, ops_error=None, days=90):
         cls = "up" if amount >= 0 else "down"
         sign = "+" if amount >= 0 else ""
         qty = f'{float(op.get("qty") or 0):g} шт' if op.get("qty") else "—"
-        src = " · Т" if op.get("source") == "tinvest" else ""
+        src = (" · " + str(op.get("account_name") or "Т-Инвестиции")) \
+            if op.get("source") == "tinvest" else ""
         body += (f'<tr><td>{html_mod.escape(date_ru(op.get("date", "")))}</td>'
-                 f'<td>{html_mod.escape(str(op.get("label", "")))}<span class="muted">{src}</span></td>'
+                 f'<td>{html_mod.escape(str(op.get("label", "")))}'
+                 f'<span class="muted">{html_mod.escape(src)}</span></td>'
                  f'<td>{html_mod.escape(str(op.get("name") or "—"))}</td>'
                  f'<td class="num muted">{qty}</td>'
                  f'<td class="num {cls}">{sign}{fmt(amount)} ₽</td></tr>')
@@ -4920,9 +5414,9 @@ def build_deals_card(operations, manual_deals, ops_error=None, days=90):
         '<div class="inline-form server-only">'
         f'<select id="opsDays">{opts}</select>'
         '<button onclick="loadOps()">Показать</button></div>'
-        '<table><tr><th>Дата</th><th>Тип</th><th>Бумага</th>'
+        '<div class="table-scroll"><table><tr><th>Дата</th><th>Тип</th><th>Бумага</th>'
         '<th class="num">Кол-во</th><th class="num">Сумма</th></tr>'
-        + body + summary + '</table>'
+        + body + summary + '</table></div>'
         '<div class="muted" style="margin-top:8px">Показаны только исполненные операции. '
         'Отменённые и неисполненные заявки, а также временная блокировка средств под них '
         'здесь не отображаются — это не пополнения.</div>'
@@ -4994,7 +5488,7 @@ class AppState:
                 # тяжёлые внешние данные — только при полном обновлении;
                 # правки портфеля переиспользуют прошлые результаты
                 self.candles = load_candles_metrics(self.rows)
-                self.fundamentals = load_fundamentals(self.rows)
+                self.fundamentals = load_fundamentals(main_rows)
                 try:
                     self.dividends, self.dividends_error = tinvest_dividends(
                         self.rows, pf, force=True)
@@ -5282,7 +5776,21 @@ def make_handler(state: AppState):
                         msg = "Кэш выплат обновлён"
                         if warnings:
                             msg += ". " + " ".join(warnings)
+                    elif action == "iis_period":
+                        days = int(data.get("days", 365))
+                        if days not in (0, 90, 365):
+                            raise ValueError("Период ИИС: 90 дней, 12 месяцев или вся история")
+                        pf.setdefault("tinvest", {})["iis_period_days"] = days
+                        msg = "Период результата ИИС сохранён"
                     elif action == "tinvest_sync":
+                        cfg = pf.setdefault("tinvest", {})
+                        requested = [str(a) for a in data.get("account_ids") or [] if str(a)]
+                        if requested:
+                            known = {str(a.get("id")) for a in cfg.get("accounts") or []}
+                            if any(a not in known for a in requested):
+                                raise ValueError("Счёт не найден в полученном списке")
+                            cfg["selected_account_ids"] = list(dict.fromkeys(requested))
+                        cfg["sync_payments"] = bool(data.get("sync_payments", True))
                         result = tinvest_sync(pf)  # позиции/кэш/потоки из read-only API
                         msg = (f"Синхронизировано: позиций {result['positions']}, "
                                f"кэш {fmt(result['cash'])} ₽, "
@@ -5353,7 +5861,7 @@ def main():
             print(f"[!] Синхронизация Т-Инвестиций не удалась: {e}")
     run_id = state.recompute(save_db=True)
 
-    print_report(state.rows, state.cash, state.pf)
+    print_report(rows_for_contour(state.rows, "broker", state.pf), state.cash, state.pf)
 
     print("=" * 62)
     print(f"ПЛАН НА {fmt(amount)} ₽ (комиссия {state.fee_pct:g}%)")

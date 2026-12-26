@@ -260,5 +260,108 @@ class ContourMetricsTest(unittest.TestCase):
             invest.DB_FILE = old_db
 
 
+class BondRegressionTest(unittest.TestCase):
+    def test_bondization_uses_limit_and_start_for_all_pages(self):
+        first = {
+            "coupons": {"columns": ["coupondate"], "data": [["2027-01-01"]] * 100},
+            "amortizations": {"columns": ["amortdate"], "data": []},
+        }
+        second = {
+            "coupons": {"columns": ["coupondate"], "data": []},
+            "amortizations": {"columns": ["amortdate"], "data": [["2028-01-01"]]},
+        }
+        with mock.patch.object(invest, "http_get_json", side_effect=[first, second]) as request:
+            result = invest._fetch_full_bondization("FIXTURE-BOND")
+        self.assertEqual(len(result["coupons"]["data"]), 100)
+        self.assertEqual(result["amortizations"]["data"], [["2028-01-01"]])
+        self.assertEqual([call.args[1]["start"] for call in request.call_args_list], [0, 100])
+        self.assertTrue(all(call.args[1]["limit"] == 100 for call in request.call_args_list))
+
+    def test_yield_bisection_and_duration_still_work(self):
+        today = datetime.date(2026, 12, 27)
+        maturity = datetime.date(2027, 12, 27)
+        annual_yield = invest._solve_effective_yield([(maturity, 1100)], 1000, today)
+        self.assertAlmostEqual(annual_yield, 0.10, places=3)
+        row = {"value": 1000, "pos": {"qty": 1, "note": "Фикстура"},
+               "q": {"secid": "FIXTURE-BOND"}}
+        item = invest._duration_for_position(
+            row, [{"date": maturity.isoformat(), "kind": "principal",
+                   "amount": 1100, "currency": "RUB"}], today)
+        self.assertIsNotNone(item)
+        self.assertAlmostEqual(item["macaulay"], 1.0, places=2)
+        self.assertAlmostEqual(item["modified"], 1 / 1.1, places=2)
+
+
+class DashboardSectionsTest(unittest.TestCase):
+    def test_principal_is_not_coupon_income(self):
+        months = [{"coupon": 100, "principal": 0} for _ in range(12)]
+        months[0]["principal"] = 50000
+        result = invest.iis_cashflow_metrics({"months": months})
+        self.assertEqual(result["coupon_total"], 1200)
+        self.assertEqual(result["monthly_coupon"], 100)
+        self.assertEqual(result["principal_total"], 50000)
+
+    def test_all_iis_sums_without_deduplicating_accounts(self):
+        rows = [
+            {"idx": 1, "value": 100, "zero": False, "q": {"kind": "bond"},
+             "pos": {"account": "tinvest:iis-a", "is_iis": True, "query": "SAME"}},
+            {"idx": 2, "value": 200, "zero": False, "q": {"kind": "bond"},
+             "pos": {"account": "tinvest:iis-b", "is_iis": True, "query": "SAME"}},
+            {"idx": 3, "value": 50, "zero": False, "q": {"kind": "stock"},
+             "pos": {"account": "iis", "query": "MANUAL"}},
+            {"idx": 4, "value": 900, "zero": False, "q": {"kind": "stock"},
+             "pos": {"account": "broker", "query": "MAIN"}},
+        ]
+        pf = {"tinvest": {
+            "selected_account_ids": ["iis-a", "iis-b"],
+            "accounts": [
+                {"id": "iis-a", "name": "Первый ИИС", "type": "ACCOUNT_TYPE_IIS"},
+                {"id": "iis-b", "name": "Второй ИИС", "type": "ACCOUNT_TYPE_IIS"},
+            ],
+            "cash_by_account": {"iis-a": 10, "iis-b": 20},
+        }}
+        groups = invest._iis_account_groups(rows, pf)
+        self.assertEqual(groups[0]["key"], "all")
+        self.assertEqual(len(groups[0]["rows"]), 3)
+        self.assertEqual(groups[0]["cash"], 30)
+        self.assertEqual([g["label"] for g in groups[1:]],
+                         ["Первый ИИС", "Второй ИИС", "Ручной учёт ИИС"])
+        self.assertNotEqual(groups[1]["rows"][0], groups[2]["rows"][0])
+
+    def test_navigation_and_all_legacy_blocks_render(self):
+        old_db = invest.DB_FILE
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                invest.DB_FILE = Path(tmp) / "fixture.db"
+                conn = invest.init_db()
+                before = conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name"
+                ).fetchall()
+                conn.close()
+                pf = copy.deepcopy(invest.PORTFOLIO_TEMPLATE)
+                html = invest.build_html_content(
+                    datetime.date(2026, 12, 26), 10000, [], 0, 0.3, [], [], [],
+                    pf=pf, imoex={}, operations=[], dividends=[], bond_schedules={})
+                conn = sqlite3.connect(invest.DB_FILE)
+                after = conn.execute(
+                    "SELECT name, sql FROM sqlite_master WHERE type='table' ORDER BY name"
+                ).fetchall()
+                conn.close()
+        finally:
+            invest.DB_FILE = old_db
+        self.assertEqual(after, before)
+        for section in ("overview", "portfolio", "iis", "goals", "payments", "history"):
+            self.assertIn(f'id="page-{section}"', html)
+            self.assertIn(f'href="#{section}"', html)
+        for block in ("Портфель vs IMOEX", "Операции", "Профиль и стратегия",
+                      "Купоны по облигациям", "Дивиденды и общий пассивный доход",
+                      "Облигационная лестница", "Напоминания"):
+            self.assertIn(block, html)
+        self.assertIn("localStorage.setItem('invest_section'", html)
+        self.assertIn("showSection(activeSection, false, false)", html)
+        self.assertNotIn("https://cdn", html)
+        self.assertNotIn("<script src=", html)
+
+
 if __name__ == "__main__":
     unittest.main()
