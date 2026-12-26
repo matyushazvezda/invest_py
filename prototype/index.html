@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <link rel="icon" href="data:,">
+  <title>Инвест-дашборд — макет</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#content">К содержимому</a>
+  <svg class="svg-defs" aria-hidden="true">
+    <symbol id="i-overview" viewBox="0 0 24 24"><path d="M4 13h6V4H4v9Zm0 7h6v-4H4v4Zm10 0h6v-9h-6v9Zm0-16v4h6V4h-6Z"/></symbol>
+    <symbol id="i-portfolio" viewBox="0 0 24 24"><path d="M4 7h16v13H4V7Zm4-3h8v3h2V2H6v5h2V4Zm-3 8h14M10 12v3h4v-3"/></symbol>
+    <symbol id="i-iis" viewBox="0 0 24 24"><path d="M12 3 4 7v5c0 5 3.4 8 8 9 4.6-1 8-4 8-9V7l-8-4Zm-3 9 2 2 4-5"/></symbol>
+    <symbol id="i-goals" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><path d="m14 10 6-6m-4 0h4v4"/></symbol>
+    <symbol id="i-payments" viewBox="0 0 24 24"><path d="M5 3v18M19 3v18M3 7h18M3 17h18M8 11h8"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M4 5v5h5M4.8 15a8 8 0 1 0 .5-7M12 7v5l3 2"/></symbol>
+    <symbol id="i-menu" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 12h14m-5-5 5 5-5 5"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7v.2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 7v5h-5M4 17v-5h5M6 8a7 7 0 0 1 12-1l2 3M4 14l2 3a7 7 0 0 0 12-1"/></symbol>
+    <symbol id="i-car" viewBox="0 0 24 24"><path d="m5 11 2-5h10l2 5M4 11h16v7H4v-7Zm2 7v2m12-2v2M7 15h2m6 0h2"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 3 5 6v5c0 5 3 8 7 10 4-2 7-5 7-10V6l-7-3Zm-3 9 2 2 4-4"/></symbol>
+    <symbol id="i-income" viewBox="0 0 24 24"><path d="M12 3v18M17 7c0-2-2-3-5-3S7 5 7 8s2 3 5 4 5 2 5 5-2 4-5 4-5-1-5-3"/></symbol>
+  </svg>
+
+  <div class="overlay" id="overlay" hidden></div>
+  <aside class="sidebar" id="sidebar" aria-label="Основная навигация">
+    <div class="brand">
+      <div class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></div>
+      <div><strong>Мой капитал</strong><small>инвест-дашборд</small></div>
+      <button class="icon-button close-menu" id="close-menu" aria-label="Закрыть меню"><svg><use href="#i-close"/></svg></button>
+    </div>
+    <nav class="nav-list">
+      <a class="nav-link" href="#overview" data-section="overview"><svg><use href="#i-overview"/></svg><span>Обзор</span></a>
+      <a class="nav-link" href="#portfolio" data-section="portfolio"><svg><use href="#i-portfolio"/></svg><span>Основной портфель</span></a>
+      <a class="nav-link" href="#iis" data-section="iis"><svg><use href="#i-iis"/></svg><span>ИИС</span><span class="nav-badge">ИИС-1</span></a>
+      <a class="nav-link" href="#goals" data-section="goals"><svg><use href="#i-goals"/></svg><span>План и цели</span></a>
+      <a class="nav-link" href="#payments" data-section="payments"><svg><use href="#i-payments"/></svg><span>Выплаты и лестница</span></a>
+      <a class="nav-link" href="#history" data-section="history"><svg><use href="#i-history"/></svg><span>История и настройки</span></a>
+    </nav>
+    <div class="sidebar-bottom">
+      <div class="discipline-note"><span class="status-dot"></span><div><strong>План на месяц готов</strong><small>50 000 ₽ · 4 шага</small></div><a href="#goals" aria-label="Открыть план на месяц"><svg><use href="#i-arrow"/></svg></a></div>
+      <p>Спокойный учёт. Регулярные взносы. Понятные ограничения.</p>
+    </div>
+  </aside>
+
+  <main class="main" id="content">
+    <header class="topbar">
+      <div class="topbar-title">
+        <button class="icon-button menu-button" id="open-menu" aria-label="Открыть меню" aria-controls="sidebar" aria-expanded="false"><svg><use href="#i-menu"/></svg></button>
+        <div><p class="eyebrow" id="section-eyebrow">Мои финансы</p><h1 id="section-title">Обзор</h1></div>
+      </div>
+      <div class="topbar-actions">
+        <span class="demo-badge">Демо-данные</span>
+        <button class="button secondary refresh-button" data-demo="Котировки обновлены в макете"><svg><use href="#i-refresh"/></svg><span>Обновить</span></button>
+        <div class="avatar" aria-label="Профиль: Александр">А</div>
+      </div>
+    </header>
+
+    <div class="fixture-note"><svg><use href="#i-info"/></svg><span>Это интерактивный макет. Все цены, позиции, выплаты и даты вымышлены.</span></div>
+
+    <section class="page" id="page-overview" aria-labelledby="overview-title">
+      <div class="page-intro"><div><h2 id="overview-title">Ваши деньги под контролем</h2><p>Главное по счетам — без смешения доходности и пополнений.</p></div><span class="as-of">26 декабря 2026</span></div>
+      <article class="hero-card">
+        <div class="hero-main"><span class="label">Капитал на двух счетах</span><div class="hero-value">1 284 650 <span>₽</span></div><div class="positive">+108 640 ₽ <span>за всё время · +9,2%</span></div></div>
+        <div class="hero-chart" aria-label="Рост капитала за 12 месяцев">
+          <svg viewBox="0 0 560 170" role="img" aria-label="Линия стоимости капитала растёт с января по декабрь">
+            <defs><linearGradient id="hero-fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#5b8def" stop-opacity=".3"/><stop offset="1" stop-color="#5b8def" stop-opacity="0"/></linearGradient></defs>
+            <path class="area" d="M10 141 C55 136,65 119,105 122 S165 105,205 109 S262 89,305 92 S360 80,405 70 S465 54,550 28 L550 158 L10 158Z"/>
+            <path class="line" d="M10 141 C55 136,65 119,105 122 S165 105,205 109 S262 89,305 92 S360 80,405 70 S465 54,550 28"/>
+            <circle cx="550" cy="28" r="5"/>
+          </svg>
+          <div class="chart-caption"><span>Янв</span><span>Дек</span></div>
+        </div>
+      </article>
+
+      <div class="account-grid">
+        <article class="card account-card">
+          <div class="card-heading"><div><span class="account-kicker blue">Основной счёт</span><h3>Основной портфель</h3></div><a class="text-link" href="#portfolio">Подробнее <svg><use href="#i-arrow"/></svg></a></div>
+          <div class="account-total">890 450 ₽</div><div class="positive small">+67 430 ₽ · +8,2%</div>
+          <div class="account-split"><span>Бумаги <b>836 250 ₽</b></span><span>Свободно <b>54 200 ₽</b></span></div>
+        </article>
+        <article class="card account-card iis-accent">
+          <div class="card-heading"><div><span class="account-kicker amber">Индивидуальный инвестиционный счёт</span><h3>ИИС-1 <span class="soft-badge">открыт в 2020</span></h3></div><a class="text-link" href="#iis">Подробнее <svg><use href="#i-arrow"/></svg></a></div>
+          <div class="account-total">394 200 ₽</div><div class="positive small">+41 210 ₽ · +11,7%</div>
+          <div class="account-split"><span>Бумаги <b>361 430 ₽</b></span><span>Свободно <b>32 770 ₽</b></span></div>
+        </article>
+      </div>
+
+      <div class="metrics-grid four">
+        <article class="card metric"><div class="metric-top"><span>Подушка безопасности</span><svg class="green-icon"><use href="#i-shield"/></svg></div><strong>12 450 ₽</strong><div class="progress"><i style="width:83%;background:var(--green)"></i></div><p>83% от цели 15 000 ₽</p></article>
+        <article class="card metric"><div class="metric-top"><span>Пассивный доход</span><svg><use href="#i-income"/></svg></div><strong>8 640 ₽<small>/мес</small></strong><p>Средний прогноз по купонам. Выплаты приходят неравномерно.</p></article>
+        <article class="card metric"><div class="metric-top"><span>Взнос в декабре</span><svg><use href="#i-goals"/></svg></div><strong>50 000 ₽</strong><p>План распределён на 4 шага без нарушения лимитов.</p><a href="#goals" class="metric-link">Посмотреть план <svg><use href="#i-arrow"/></svg></a></article>
+        <article class="card metric"><div class="metric-top"><span>Доходность за 12 мес</span><svg><use href="#i-history"/></svg></div><strong class="positive">+12,4%</strong><p>Основной портфель. Пополнения не считаются доходом.</p></article>
+      </div>
+
+      <div class="two-columns overview-bottom">
+        <article class="card">
+          <div class="card-heading"><div><span class="section-kicker">Дисциплина</span><h3>Что требует внимания</h3></div><span class="count-badge">3</span></div>
+          <ul class="attention-list">
+            <li><span class="attention-mark amber-bg"></span><div><strong>Пополнить подушку</strong><p>До цели осталось 2 550 ₽. Следующий взнос закроет цель.</p></div><a href="#goals" aria-label="Перейти к цели Подушка"><svg><use href="#i-arrow"/></svg></a></li>
+            <li><span class="attention-mark blue-bg"></span><div><strong>Купоны на ИИС</strong><p>В декабре поступило 11 390 ₽. Их можно учесть в следующем взносе.</p></div><a href="#iis" aria-label="Перейти к выплатам ИИС"><svg><use href="#i-arrow"/></svg></a></li>
+            <li><span class="attention-mark green-bg"></span><div><strong>Лимиты соблюдены</strong><p>Ни один эмитент или сектор не превышает заданную долю.</p></div><a href="#portfolio" aria-label="Перейти к структуре портфеля"><svg><use href="#i-arrow"/></svg></a></li>
+          </ul>
+        </article>
+        <article class="card">
+          <div class="card-heading"><div><span class="section-kicker">Ближайшие 30 дней</span><h3>Ожидаемые выплаты</h3></div><a class="text-link" href="#payments">Календарь <svg><use href="#i-arrow"/></svg></a></div>
+          <div class="payment-preview"><div><span class="date-box"><b>12</b>янв</span><span><strong>ОФЗ 26238</strong><small>Основной счёт</small></span><b class="positive">+3 840 ₽</b></div><div><span class="date-box"><b>18</b>янв</span><span><strong>СберБО-002Р</strong><small>ИИС</small></span><b class="positive">+2 160 ₽</b></div><div><span class="date-box"><b>24</b>янв</span><span><strong>ОФЗ 26240</strong><small>Основной счёт</small></span><b class="positive">+1 480 ₽</b></div></div>
+          <p class="card-footnote">Прогноз по текущему расписанию. Фактические суммы могут отличаться.</p>
+        </article>
+      </div>
+    </section>
+
+    <section class="page" id="page-portfolio" aria-labelledby="portfolio-title" hidden>
+      <div class="page-intro"><div><span class="section-kicker">Брокерский счёт · без ИИС</span><h2 id="portfolio-title">Основной портфель</h2><p>Состав, риски и решения только по обычному счёту.</p></div><button class="button primary" data-demo="Форма добавления позиции открыта в демонстрационном режиме"><svg><use href="#i-plus"/></svg>Добавить позицию</button></div>
+      <div class="metrics-grid four compact-metrics">
+        <article class="card metric"><span>Стоимость портфеля</span><strong>890 450 ₽</strong><p class="positive">+67 430 ₽ за всё время</p></article>
+        <article class="card metric"><span>Свободные деньги</span><strong>54 200 ₽</strong><p>Можно распределить по плану</p></article>
+        <article class="card metric"><span>Доходность за 12 мес</span><strong class="positive">+12,4%</strong><p>Modified Dietz, без взносов в доходе</p></article>
+        <article class="card metric"><span>Дюрация облигаций</span><strong>2,8 года</strong><p>Чувствительность к изменению ставки</p></article>
+      </div>
+      <div class="two-columns structure-grid">
+        <article class="card"><div class="card-heading"><div><span class="section-kicker">Распределение</span><h3>Структура портфеля</h3></div><span class="soft-badge">цель: 40 / 40 / 20</span></div><div class="allocation-wrap"><div class="donut main-donut"><div><strong>890,5 тыс.</strong><span>всего, ₽</span></div></div><ul class="legend"><li><i style="background:var(--blue)"></i><span>Акции</span><b>38%</b><small>338 370 ₽</small></li><li><i style="background:var(--green)"></i><span>Облигации</span><b>43%</b><small>382 880 ₽</small></li><li><i style="background:var(--amber)"></i><span>Фонды и кэш</span><b>19%</b><small>169 200 ₽</small></li></ul></div><p class="card-footnote">Целевые доли помогают выбрать направление новых денег, а не угадать рост рынка.</p></article>
+        <article class="card"><div class="card-heading"><div><span class="section-kicker">Контроль риска</span><h3>Лимиты и сектора</h3></div><span class="status-ok">В пределах нормы</span></div><div class="limit-row"><div><span>Крупнейший эмитент</span><b>Минфин · 18%</b></div><div class="progress"><i style="width:72%"></i></div><small>Лимит 25% · ОФЗ учитываются отдельно в стратегии</small></div><div class="limit-row"><div><span>Финансовый сектор</span><b>21%</b></div><div class="progress"><i style="width:70%;background:var(--violet)"></i></div><small>Лимит 30%</small></div><div class="limit-row"><div><span>Нефтегаз</span><b>16%</b></div><div class="progress"><i style="width:53%;background:var(--amber)"></i></div><small>Лимит 30% · новыми деньгами можно не докупать</small></div></article>
+      </div>
+      <article class="card table-card">
+        <div class="card-heading"><div><span class="section-kicker">8 позиций · только брокерский счёт</span><h3>Бумаги и результат</h3></div><button class="button secondary small-button" data-demo="Изменение количества доступно в рабочей версии">Изменить количество</button></div>
+        <p class="scroll-hint">Таблицу можно прокрутить по горизонтали →</p>
+        <div class="table-scroll"><table class="positions-table"><thead><tr><th>Бумага</th><th class="num">Количество</th><th class="num">Цена</th><th class="num">Стоимость</th><th class="num">Изменение цены</th><th class="num">Общий результат</th></tr></thead><tbody>
+          <tr><td><strong>SBER</strong><span>Сбербанк · акция</span></td><td class="num">420 шт.</td><td class="num">312,40 ₽</td><td class="num">131 208 ₽</td><td class="num positive">+8,4%</td><td class="num positive">+18 260 ₽<span>+16,2%</span></td></tr>
+          <tr><td><strong>YDEX</strong><span>Яндекс · акция</span></td><td class="num">24 шт.</td><td class="num">4 215 ₽</td><td class="num">101 160 ₽</td><td class="num positive">+5,1%</td><td class="num positive">+12 480 ₽<span>+14,1%</span></td></tr>
+          <tr><td><strong>ОФЗ 26238</strong><span>Облигация · погашение 2041</span></td><td class="num">110 шт.</td><td class="num">1 028,40 ₽</td><td class="num">113 124 ₽</td><td class="num positive">+2,8%</td><td class="num positive">+14 630 ₽<span>+14,9%</span></td></tr>
+          <tr><td><strong>ОФЗ 26240</strong><span>Облигация · погашение 2036</span></td><td class="num">100 шт.</td><td class="num">984,10 ₽</td><td class="num">98 410 ₽</td><td class="num negative">−0,7%</td><td class="num positive">+8 740 ₽<span>+9,8%</span></td></tr>
+          <tr><td><strong>Газпром нефть БО-003P</strong><span>Облигация · погашение 2032</span></td><td class="num">80 шт.</td><td class="num">1 134 ₽</td><td class="num">90 720 ₽</td><td class="num positive">+1,6%</td><td class="num positive">+7 820 ₽<span>+9,4%</span></td></tr>
+          <tr><td><strong>СберБО-002Р</strong><span>Облигация · погашение 2030</span></td><td class="num">80 шт.</td><td class="num">1 007,83 ₽</td><td class="num">80 626 ₽</td><td class="num positive">+1,2%</td><td class="num positive">+5 940 ₽<span>+8,0%</span></td></tr>
+          <tr><td><strong>LQDT</strong><span>Фонд денежного рынка</span></td><td class="num">75 шт.</td><td class="num">1 533,33 ₽</td><td class="num">115 000 ₽</td><td class="num positive">+3,9%</td><td class="num positive">+4 310 ₽<span>+3,9%</span></td></tr>
+          <tr><td><strong>X5</strong><span>Акция</span></td><td class="num">35 шт.</td><td class="num">3 028,63 ₽</td><td class="num">106 002 ₽</td><td class="num negative">−2,1%</td><td class="num positive">+1 190 ₽<span>+1,1%</span></td></tr>
+        </tbody></table></div>
+        <details class="details-block"><summary>Как считается результат</summary><p>Изменение цены показывает только динамику котировки. Общий результат также учитывает полученные выплаты и цену покупки. Это учёт прошлого, а не прогноз будущей доходности.</p></details>
+      </article>
+      <div class="two-columns">
+        <article class="card"><div class="card-heading"><div><span class="section-kicker">Динамика MOEX</span><h3>Динамика позиций</h3></div><select aria-label="Период графика"><option>6 месяцев</option><option>1 год</option></select></div><svg class="simple-line-chart" viewBox="0 0 600 210" role="img" aria-label="Вымышленный график индекса стоимости позиций"><path class="grid-line" d="M40 30H580M40 80H580M40 130H580M40 180H580"/><path class="line violet-line" d="M40 158C95 150 105 162 145 134S205 120 245 126 310 95 350 105 405 78 445 86 520 48 580 58"/><path class="line" d="M40 164C85 142 125 148 165 142S225 112 265 120 335 100 375 92 435 95 475 72 535 60 580 38"/><circle cx="580" cy="38" r="4"/><text x="40" y="202">Июл</text><text x="550" y="202">Дек</text></svg><div class="inline-legend"><span><i style="background:var(--blue)"></i>Портфель</span><span><i style="background:var(--violet)"></i>IMOEX</span></div></article>
+        <article class="card"><div class="card-heading"><div><span class="section-kicker">Базовые рекомендации</span><h3>Следующий шаг</h3></div></div><ol class="recommendations"><li><span>1</span><div><strong>Сначала завершить подушку</strong><p>Направить 2 550 ₽ в фонд денежного рынка.</p></div></li><li><span>2</span><div><strong>Добавить облигации</strong><p>До целевой доли не хватает примерно 14 000 ₽.</p></div></li><li><span>3</span><div><strong>Не увеличивать финансовый сектор</strong><p>Доля близка к верхней комфортной границе.</p></div></li></ol><details class="details-block"><summary>Здоровье эмитентов по отчётности</summary><div class="mini-health"><span>Сбербанк <b class="status-ok">Банк — не оценивается</b></span><span>X5 <b class="positive">Умеренный долг</b></span><span>Газпром нефть <b class="positive">В пределах порогов</b></span></div><p>Проверка годовой отчётности помогает заметить рост долга. Она не предсказывает цену акций.</p></details></article>
+      </div>
+    </section>
+
+    <section class="page" id="page-iis" aria-labelledby="iis-title" hidden>
+      <div class="page-intro"><div><span class="section-kicker amber-text">Отдельный счёт · ИИС-1 · открыт в 2020 году</span><h2 id="iis-title">Ваш ИИС</h2><p>Здесь только бумаги, деньги и выплаты этого счёта.</p></div><button class="button secondary" data-demo="Синхронизирован только ИИС; другие счета не изменены"><svg><use href="#i-refresh"/></svg>Синхронизировать ИИС</button></div>
+      <div class="account-context"><span class="status-dot amber-dot"></span><strong>ИИС-1</strong><span>Счёт выбран отдельно</span><span class="context-separator"></span><span>Минимальный трёхлетний срок уже пройден</span></div>
+      <div class="metrics-grid three iis-summary">
+        <article class="card metric"><div class="metric-top"><span>Бумаги на ИИС</span><span class="soft-badge">5 позиций</span></div><strong>361 430 ₽</strong><p>Текущая стоимость акций и облигаций на этом счёте.</p></article>
+        <article class="card metric"><div class="metric-top"><span>Свободные деньги на ИИС</span><span class="money-dot"></span></div><strong>32 770 ₽</strong><p>Можно оставить на счёте или учесть в плане покупок ИИС.</p></article>
+        <article class="card metric total-metric"><div class="metric-top"><span>Итого по ИИС</span><svg class="amber-icon"><use href="#i-iis"/></svg></div><strong>394 200 ₽</strong><p class="positive">+41 210 ₽ · +11,7% за всё время</p></article>
+      </div>
+
+      <article class="card table-card iis-positions">
+        <div class="card-heading"><div><span class="section-kicker">Состав счёта</span><h3>Позиции ИИС</h3></div><span class="soft-badge">Выплаты учтены в результате</span></div>
+        <p class="table-explanation">«Изменение цены» — только рост или снижение котировки. «Общий результат» добавляет купоны и показывает итог относительно вложенного.</p>
+        <p class="scroll-hint">Таблицу можно прокрутить по горизонтали →</p>
+        <div class="table-scroll"><table class="positions-table iis-table"><thead><tr><th>Бумага</th><th class="num">Количество</th><th class="num">Стоимость</th><th class="num">Изменение цены</th><th class="num">Купоны получено</th><th class="num">Общий результат</th></tr></thead><tbody>
+          <tr><td><strong>SBER</strong><span>Сбербанк · акция</span></td><td class="num">200 шт.</td><td class="num">62 400 ₽</td><td class="num positive">+7,8%<span>+4 510 ₽</span></td><td class="num muted-value">—</td><td class="num positive">+9 850 ₽<span>+18,7%</span></td></tr>
+          <tr><td><strong>YDEX</strong><span>Яндекс · акция</span></td><td class="num">12 шт.</td><td class="num">50 580 ₽</td><td class="num negative">−1,2%<span>−610 ₽</span></td><td class="num muted-value">—</td><td class="num positive">+3 980 ₽<span>+8,5%</span></td></tr>
+          <tr><td><strong>ОФЗ 26238</strong><span>Облигация · 100 шт.</span></td><td class="num">100 шт.</td><td class="num">103 100 ₽</td><td class="num positive">+2,4%<span>+2 420 ₽</span></td><td class="num positive">+8 960 ₽</td><td class="num positive">+11 380 ₽<span>+12,4%</span></td></tr>
+          <tr><td><strong>ОФЗ 26240</strong><span>Облигация · 90 шт.</span></td><td class="num">90 шт.</td><td class="num">88 650 ₽</td><td class="num negative">−0,9%<span>−810 ₽</span></td><td class="num positive">+9 240 ₽</td><td class="num positive">+8 430 ₽<span>+10,5%</span></td></tr>
+          <tr><td><strong>Газпром нефть БО-003P</strong><span>Облигация · 50 шт.</span></td><td class="num">50 шт.</td><td class="num">56 700 ₽</td><td class="num positive">+1,9%<span>+1 060 ₽</span></td><td class="num positive">+6 510 ₽</td><td class="num positive">+7 570 ₽<span>+15,4%</span></td></tr>
+        </tbody><tfoot><tr><td colspan="2">Всего по бумагам</td><td class="num">361 430 ₽</td><td class="num">+6 570 ₽</td><td class="num">+24 710 ₽</td><td class="num positive">+41 210 ₽<span>без свободных денег</span></td></tr></tfoot></table></div>
+        <details class="details-block"><summary>Почему общий результат отличается от изменения цены</summary><p>Облигация может немного подешеветь, но выплаченные купоны всё равно дадут положительный итог. Процент результата считается от суммы покупки позиции. У акций в этом макете дивиденды включены в общий результат, а в колонке купонов стоит прочерк.</p></details>
+      </article>
+
+      <div class="metrics-grid three analytics-cards">
+        <article class="card analytic-card"><div class="analytic-icon blue-bg-soft"><svg><use href="#i-payments"/></svg></div><span class="section-kicker">Облигации ИИС</span><div class="analytic-value">14,6% <small>годовых</small></div><h3>Средневзвешенная YTM</h3><div class="coverage"><div class="progress"><i style="width:88%"></i></div><span>Охват 88% стоимости облигаций</span></div><p>Доходность к погашению с учётом цены и будущих купонов. Чем больше доля облигации, тем сильнее она влияет на среднюю.</p><details><summary>Как пользоваться</summary><p>Ориентир при удержании облигаций до погашения и выполнении условий выплат. По 12% стоимости данных недостаточно, поэтому они не участвуют. Это модельный расчёт, а не обещанная прибыль.</p></details></article>
+        <article class="card analytic-card"><div class="analytic-icon green-bg-soft"><svg><use href="#i-history"/></svg></div><span class="section-kicker">Декабрь 2025 — декабрь 2026</span><div class="analytic-value positive">+11,8%</div><h3>Фактическая доходность за 12 мес</h3><div class="mini-comparison"><span>IMOEX за тот же период</span><b>+9,6%</b></div><p>Учитывает изменение цен и выплаты по ИИС. Пополнения счёта не считаются доходом.</p><details><summary>Как пользоваться</summary><p>Сравнивайте результат на длинных периодах. Расчёт Modified Dietz исключает влияние взносов и выводов, поэтому перевод 50 000 ₽ на ИИС не улучшит этот показатель.</p></details></article>
+        <article class="card analytic-card"><div class="analytic-icon amber-bg-soft"><svg><use href="#i-income"/></svg></div><span class="section-kicker">Среднее за последние 12 месяцев</span><div class="analytic-value">4 280 ₽ <small>/мес</small></div><h3>Пассивный поток</h3><div class="mini-comparison"><span>Купоны за год</span><b>51 360 ₽</b></div><p>Среднее помогает планировать, но деньги поступают неровно: в одни месяцы больше, в другие — совсем нет.</p><details><summary>Что входит</summary><p>Только фактически полученные купоны ИИС. Возврат номинала отдельно: это возврат вложенных денег, а не инвестиционный доход.</p></details></article>
+      </div>
+
+      <article class="card coupon-chart-card">
+        <div class="card-heading"><div><span class="section-kicker">Фактические поступления</span><h3>Купоны по месяцам</h3></div><div class="chart-total"><span>Среднее</span><strong>4 280 ₽/мес</strong></div></div>
+        <div class="coupon-layout"><div><div class="coupon-chart" id="coupon-chart" aria-label="Купоны ИИС по месяцам, нажмите на столбик для суммы">
+          <div class="bar-cell"><button class="chart-bar" style="--height:11.2%" data-month="Январь" data-value="1 280 ₽" aria-label="Январь: 1 280 ₽"><i></i></button><span>Янв</span></div>
+          <div class="bar-cell"><button class="chart-bar zero" style="--height:0%" data-month="Февраль" data-value="0 ₽" aria-label="Февраль: нет купонов"><i></i></button><span>Фев</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:67.1%" data-month="Март" data-value="7 650 ₽" aria-label="Март: 7 650 ₽"><i></i></button><span>Мар</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:28.1%" data-month="Апрель" data-value="3 200 ₽" aria-label="Апрель: 3 200 ₽"><i></i></button><span>Апр</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:11.2%" data-month="Май" data-value="1 280 ₽" aria-label="Май: 1 280 ₽"><i></i></button><span>Май</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:87.4%" data-month="Июнь" data-value="9 950 ₽" aria-label="Июнь: 9 950 ₽"><i></i></button><span>Июн</span></div>
+          <div class="bar-cell"><button class="chart-bar zero" style="--height:0%" data-month="Июль" data-value="0 ₽" aria-label="Июль: нет купонов"><i></i></button><span>Июл</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:39.3%" data-month="Август" data-value="4 480 ₽" aria-label="Август: 4 480 ₽"><i></i></button><span>Авг</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:67.1%" data-month="Сентябрь" data-value="7 650 ₽" aria-label="Сентябрь: 7 650 ₽"><i></i></button><span>Сен</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:11.2%" data-month="Октябрь" data-value="1 280 ₽" aria-label="Октябрь: 1 280 ₽"><i></i></button><span>Окт</span></div>
+          <div class="bar-cell"><button class="chart-bar" style="--height:28.1%" data-month="Ноябрь" data-value="3 200 ₽" aria-label="Ноябрь: 3 200 ₽"><i></i></button><span>Ноя</span></div>
+          <div class="bar-cell"><button class="chart-bar active" style="--height:100%" data-month="Декабрь" data-value="11 390 ₽" aria-label="Декабрь: 11 390 ₽"><i></i></button><span>Дек</span></div>
+        </div><div class="chart-baseline"><span>0 ₽</span><span>11 390 ₽ — максимум</span></div></div>
+        <aside class="chart-side"><span class="section-kicker" id="coupon-month">Декабрь 2026</span><strong id="coupon-value">11 390 ₽</strong><p>Купоны поступили от ОФЗ 26240 и Газпром нефть БО-003P.</p><div class="average-note">Среднее 4 280 ₽ не означает выплату каждый месяц.</div></aside></div>
+        <div class="principal-return"><span class="principal-icon"><svg><use href="#i-refresh"/></svg></span><div><strong>Возврат номинала: 30 000 ₽ в марте</strong><p>Погашение облигации показано отдельно и не входит в купонный доход или средний пассивный поток.</p></div><span class="soft-badge">возврат вложенного</span></div>
+      </article>
+
+      <article class="card iis-rules"><div class="card-heading"><div><span class="section-kicker">Условия счёта</span><h3>ИИС-1: что важно помнить</h3></div><button class="button secondary small-button" data-demo="Настройки типа и даты ИИС открыты в демонстрационном режиме">Настроить счёт</button></div><div class="rules-grid"><div><span>Открыт</span><strong>15 июля 2020</strong><p>Тип и дата взяты из настроек демо-счёта.</p></div><div><span>Минимальный срок</span><strong class="positive">Пройден</strong><p>Три года истекли 15 июля 2023 года.</p></div><div><span>Купоны</span><strong>Зачисляются полностью</strong><p>Для ИИС-1 НДФЛ с общего дохода учитывается при закрытии.</p></div></div><details class="details-block"><summary>Перед закрытием счёта</summary><p>Проверьте условия уже полученных налоговых льгот и налог при закрытии. Дашборд показывает учёт и напоминания, но не рассчитывает ваше персональное налоговое решение.</p></details></article>
+    </section>
+
+    <section class="page" id="page-goals" aria-labelledby="goals-title" hidden>
+      <div class="page-intro"><div><span class="section-kicker">Цель → регулярный взнос → понятный срок</span><h2 id="goals-title">План и цели</h2><p>Крупные планы переведены в суммы и шаги на каждый месяц.</p></div><button class="button primary" id="add-goal"><svg><use href="#i-plus"/></svg>Новая цель</button></div>
+      <div class="goals-grid">
+        <article class="card goal-card"><div class="goal-top"><span class="goal-icon blue-bg-soft"><svg><use href="#i-car"/></svg></span><button class="icon-button" aria-label="Настроить цель Машина" data-demo="Настройки цели «Машина» открыты в демонстрационном режиме">•••</button></div><span class="section-kicker">Крупная покупка</span><h3>Машина</h3><div class="goal-amount"><strong>315 000 ₽</strong><span>из 700 000 ₽</span></div><div class="progress goal-progress"><i style="width:45%"></i></div><div class="goal-percent"><b>45%</b><span>осталось 385 000 ₽</span></div><div class="goal-dates"><div><span>По плану</span><strong>август 2028</strong><small>взнос 20 000 ₽/мес</small></div><div><span>При текущем темпе взносов</span><strong>февраль 2029</strong><small>сейчас 15 000 ₽/мес</small></div></div><div class="goal-insight">Добавьте 5 000 ₽ к ежемесячному взносу, чтобы приблизиться к плановому сроку.</div></article>
+        <article class="card goal-card"><div class="goal-top"><span class="goal-icon green-bg-soft"><svg><use href="#i-shield"/></svg></span><button class="icon-button" aria-label="Настроить цель Подушка" data-demo="Настройки цели «Подушка» открыты в демонстрационном режиме">•••</button></div><span class="section-kicker">Финансовая безопасность</span><h3>Подушка</h3><div class="goal-amount"><strong>12 450 ₽</strong><span>из 15 000 ₽</span></div><div class="progress goal-progress"><i style="width:83%;background:var(--green)"></i></div><div class="goal-percent"><b>83%</b><span>осталось 2 550 ₽</span></div><div class="goal-dates"><div><span>По плану</span><strong>февраль 2027</strong><small>взнос 1 500 ₽/мес</small></div><div><span>При текущем темпе взносов</span><strong>март 2027</strong><small>сейчас 1 000 ₽/мес</small></div></div><div class="goal-insight green-insight">Следующие 2 550 ₽ из плана на месяц закроют цель раньше срока.</div></article>
+        <article class="card goal-card"><div class="goal-top"><span class="goal-icon amber-bg-soft"><svg><use href="#i-income"/></svg></span><button class="icon-button" aria-label="Настроить цель Пассивный доход" data-demo="Настройки цели «Пассивный доход» открыты в демонстрационном режиме">•••</button></div><span class="section-kicker">Долгосрочная цель</span><h3>Пассивный доход</h3><div class="goal-amount"><strong>8 640 ₽/мес</strong><span>цель 25 000 ₽/мес</span></div><div class="progress goal-progress"><i style="width:35%;background:var(--amber)"></i></div><div class="goal-percent"><b>35%</b><span>не хватает 16 360 ₽/мес</span></div><div class="goal-dates"><div><span>По плану</span><strong>декабрь 2032</strong><small>взнос 45 000 ₽/мес</small></div><div><span>При текущем темпе взносов</span><strong>июнь 2034</strong><small>сейчас 35 000 ₽/мес</small></div></div><div class="goal-insight">Прогресс считается по среднему купонному потоку, не по стоимости всего портфеля.</div></article>
+      </div>
+      <div class="model-note"><svg><use href="#i-info"/></svg><div><strong>Как читать прогноз</strong><p>«По плану» — если вносить указанную сумму каждый месяц. «При текущем темпе» — если сохранить средний взнос последних трёх месяцев. В датах учтена модельная доходность 10% годовых для долгосрочных целей и 0% для подушки. <b>Это расчётная модель, а не гарантия доходности или даты.</b></p></div></div>
+
+      <article class="card monthly-plan">
+        <div class="card-heading"><div><span class="section-kicker">Декабрь · очередность важна</span><h3>План на месяц</h3></div><div class="plan-total"><span>Новые деньги</span><label><input id="plan-amount" type="number" min="0" step="1000" value="50000" aria-label="Новые деньги на месяц в рублях"> ₽</label><button class="button secondary small-button" id="recalculate-plan">Пересчитать</button></div></div>
+        <div class="plan-layout"><div class="plan-steps">
+          <div class="plan-step"><span class="step-number">01</span><div><span class="section-kicker green-text">Сначала безопасность</span><h4>Завершить подушку</h4><p>LQDT на обычном счёте · до цели останется 0 ₽</p></div><strong data-base="2550">2 550 ₽</strong></div>
+          <div class="plan-step"><span class="step-number">02</span><div><span class="section-kicker">Лестница облигаций</span><h4>ОФЗ 26240 · 15 шт.</h4><p>Обычный счёт · с учётом полной цены и НКД</p></div><strong data-base="14760">14 760 ₽</strong></div>
+          <div class="plan-step"><span class="step-number">03</span><div><span class="section-kicker amber-text">Отдельный взнос на ИИС</span><h4>ОФЗ 26238 · 15 шт.</h4><p>Только ИИС · деньги и результат остаются внутри счёта</p></div><strong data-base="15450">15 450 ₽</strong></div>
+          <div class="plan-step"><span class="step-number">04</span><div><span class="section-kicker violet-text">Остаток в рост</span><h4>Акции по целевой структуре</h4><p>Обычный счёт · без превышения лимитов секторов</p></div><strong data-base="17240">17 240 ₽</strong></div>
+        </div><aside class="plan-aside"><span class="section-kicker">Проверка плана</span><div class="plan-check"><span class="check-mark">✓</span><div><strong>Лимиты соблюдены</strong><p>Доли эмитентов и секторов остаются в заданных границах.</p></div></div><div class="plan-check"><span class="check-mark">✓</span><div><strong>Счета не смешаны</strong><p>15 450 ₽ направляются на ИИС отдельной строкой.</p></div></div><div class="plan-check"><span class="check-mark">✓</span><div><strong>Комиссия учтена</strong><p>Резерв 0,3% включён в округление количества бумаг.</p></div></div><p class="card-footnote">План — порядок распределения денег по вашей стратегии, а не сигнал к сделке.</p></aside></div>
+      </article>
+      <article class="card"><div class="card-heading"><div><span class="section-kicker">Полезная привычка</span><h3>Напоминания</h3></div></div><ul class="simple-checklist"><li>Не тратить купоны и дивиденды — добавлять к следующему взносу.</li><li>Перед сделкой сверять количество и полную цену в терминале.</li><li>Раз в месяц сохранять снимок и проверять денежные потоки по каждому счёту.</li></ul></article>
+    </section>
+
+    <section class="page" id="page-payments" aria-labelledby="payments-title" hidden>
+      <div class="page-intro"><div><span class="section-kicker">Купоны · дивиденды · погашения</span><h2 id="payments-title">Выплаты и лестница</h2><p>Когда придут деньги и какая часть капитала освободится.</p></div><div class="segmented" role="group" aria-label="Фильтр по счёту"><button class="active" data-account="all">Оба счёта</button><button data-account="broker">Основной</button><button data-account="iis">ИИС</button></div></div>
+      <div class="metrics-grid four compact-metrics payment-metrics">
+        <article class="card metric" data-account-row="all"><span>Купоны в год</span><strong>103 680 ₽</strong><p>Прогноз по текущему купону</p></article>
+        <article class="card metric" data-account-row="broker"><span>Основной · в месяц</span><strong>4 360 ₽</strong><p>После НДФЛ, в среднем</p></article>
+        <article class="card metric" data-account-row="iis"><span>ИИС · в месяц</span><strong>4 280 ₽</strong><p>Зачисление без текущего удержания</p></article>
+        <article class="card metric" data-account-row="all"><span>Объявленные дивиденды</span><strong>7 920 ₽</strong><p>До НДФЛ, без прогноза на год</p></article>
+      </div>
+      <article class="card ladder-card"><div class="card-heading"><div><span class="section-kicker">Возврат номинала по годам</span><h3>Матрица сроков погашения</h3></div><span class="soft-badge">Средний срок · 4,1 года</span></div><p class="table-explanation">Лестница распределяет погашения по срокам: часть денег регулярно возвращается и может быть направлена в новую ступень.</p><div class="ladder-list">
+        <div data-account-row="broker"><span>2027</span><div class="ladder-track"><i style="width:35%"></i></div><strong>90 000 ₽</strong><small>1 выпуск · основной</small></div>
+        <div data-account-row="iis"><span>2028</span><div class="ladder-track"><i style="width:24%;background:var(--amber)"></i></div><strong>60 000 ₽</strong><small>1 выпуск · ИИС</small></div>
+        <div data-account-row="all"><span>2030</span><div class="ladder-track"><i style="width:56%"></i></div><strong>145 000 ₽</strong><small>2 выпуска · оба счёта</small></div>
+        <div data-account-row="iis"><span>2032</span><div class="ladder-track"><i style="width:30%;background:var(--amber)"></i></div><strong>75 000 ₽</strong><small>1 выпуск · ИИС</small></div>
+        <div data-account-row="all"><span>2036+</span><div class="ladder-track"><i style="width:72%"></i></div><strong>190 000 ₽</strong><small>2 выпуска · оба счёта</small></div>
+      </div><details class="details-block"><summary>Зачем нужна лестница</summary><p>Разные даты погашения снижают необходимость reinvestировать весь капитал в один момент. Возврат номинала — не прибыль: доход формируют купоны и разница между ценой покупки и погашения.</p></details></article>
+      <div class="two-columns payments-grid">
+        <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Январь — декабрь 2027</span><h3>Денежный календарь</h3></div></div><p class="scroll-hint">Таблицу можно прокрутить по горизонтали →</p><div class="table-scroll"><table class="calendar-table"><thead><tr><th>Месяц</th><th class="num">Купоны</th><th class="num">Возврат номинала</th><th class="num">Итого поступит</th></tr></thead><tbody><tr data-account-row="all"><td><strong>Январь</strong><span>3 события</span></td><td class="num">7 480 ₽</td><td class="num muted-value">—</td><td class="num positive">7 480 ₽</td></tr><tr data-account-row="broker"><td><strong>Февраль</strong><span>2 события · основной</span></td><td class="num">5 220 ₽</td><td class="num">90 000 ₽</td><td class="num positive">95 220 ₽</td></tr><tr data-account-row="iis"><td><strong>Март</strong><span>2 события · ИИС</span></td><td class="num">7 650 ₽</td><td class="num muted-value">—</td><td class="num positive">7 650 ₽</td></tr><tr data-account-row="all"><td><strong>Апрель</strong><span>4 события</span></td><td class="num">12 600 ₽</td><td class="num muted-value">—</td><td class="num positive">12 600 ₽</td></tr></tbody></table></div><details class="details-block"><summary>Показать весь год и события внутри месяцев</summary><p>В рабочем дашборде каждый месяц раскрывается до отдельных выплат: бумага, количество, сумма к зачислению и налог. Здесь показан формат будущего компактного календаря.</p></details></article>
+        <article class="card"><div class="card-heading"><div><span class="section-kicker">Сценарий по облигациям</span><h3>Дюрация и ставка</h3></div></div><div class="duration-value"><strong>2,8 года</strong><span>модифицированная дюрация</span></div><div class="scenario"><span>Ставка −1 п.п.</span><b class="positive">≈ +2,8% к цене облигаций</b></div><div class="scenario"><span>Ставка +1 п.п.</span><b class="negative">≈ −2,8% к цене облигаций</b></div><div class="info-box">Это упрощённая оценка чувствительности цены, а не прогноз ключевой ставки. Для флоатеров и валютных облигаций используется отдельная логика.</div></article>
+      </div>
+      <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Только уже объявленные события</span><h3>Дивиденды</h3></div><span class="soft-badge">Не годовой прогноз</span></div><p class="scroll-hint">Таблицу можно прокрутить по горизонтали →</p><div class="table-scroll"><table class="calendar-table"><thead><tr><th>Купить не позднее</th><th>Акция</th><th>Счёт</th><th class="num">На акцию</th><th class="num">Вам, до НДФЛ</th></tr></thead><tbody><tr data-account-row="broker"><td>10 января 2027</td><td><strong>X5</strong></td><td>Основной</td><td class="num">128,00 ₽</td><td class="num positive">4 480 ₽</td></tr><tr data-account-row="iis"><td>14 января 2027</td><td><strong>SBER</strong></td><td>ИИС</td><td class="num">17,20 ₽</td><td class="num positive">3 440 ₽</td></tr></tbody></table></div><p class="card-footnote">Ещё не объявленные дивиденды сюда не попадают. Отсутствие строки не означает, что выплаты не будет.</p></article>
+    </section>
+
+    <section class="page" id="page-history" aria-labelledby="history-title" hidden>
+      <div class="page-intro"><div><span class="section-kicker">Данные, операции и параметры</span><h2 id="history-title">История и настройки</h2><p>Проверка результата и управление локальными данными.</p></div><button class="button primary" data-demo="Новый снимок сохранён в демонстрационном режиме">Сохранить снимок</button></div>
+      <div class="subtabs" role="tablist" aria-label="История и настройки"><button class="active" role="tab" aria-selected="true" aria-controls="history-panel" id="history-tab" data-tab="history-panel">История и результат</button><button role="tab" aria-selected="false" aria-controls="operations-panel" id="operations-tab" data-tab="operations-panel">Операции и потоки</button><button role="tab" aria-selected="false" aria-controls="settings-panel" id="settings-tab" data-tab="settings-panel">Настройки</button></div>
+      <div class="tab-panel" id="history-panel" role="tabpanel" aria-labelledby="history-tab">
+        <article class="card benchmark-card"><div class="card-heading"><div><span class="section-kicker">Modified Dietz · без влияния пополнений</span><h3>Основной портфель vs IMOEX</h3></div><select aria-label="Период сравнения"><option>12 месяцев</option><option>Всё время</option></select></div><div class="benchmark-stats"><div><span>Портфель</span><strong class="positive">+12,4%</strong></div><div><span>IMOEX</span><strong>+9,6%</strong></div><div><span>Разница</span><strong class="positive">+2,8 п.п.</strong></div><div><span>Ориентир вклада</span><strong>+14,1%</strong></div></div><svg class="benchmark-chart" viewBox="0 0 760 250" role="img" aria-label="Вымышленное сравнение доходности портфеля и IMOEX"><path class="grid-line" d="M50 30H735M50 85H735M50 140H735M50 195H735"/><path class="line amber-line" d="M50 174C110 168 130 155 185 158S260 132 315 138 395 113 450 116 530 90 590 96 680 72 735 79"/><path class="line" d="M50 176C100 157 135 166 185 147S265 142 315 118 390 126 450 97 520 102 590 70 675 75 735 43"/><circle cx="735" cy="43" r="5"/><circle class="amber-circle" cx="735" cy="79" r="4"/><text x="50" y="225">Декабрь 2025</text><text x="650" y="225">Декабрь 2026</text></svg><div class="inline-legend"><span><i style="background:var(--blue)"></i>Портфель</span><span><i style="background:var(--amber)"></i>IMOEX</span></div><p class="card-footnote">IMOEX — ценовой индекс без дивидендов. Взносы и выводы исключены из прибыли. Выводы надёжнее делать по истории от нескольких недель.</p></article>
+        <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Локальная база</span><h3>Снимки стоимости</h3></div><span class="soft-badge">12 снимков</span></div><div class="table-scroll"><table class="calendar-table"><thead><tr><th>Дата</th><th class="num">Основной счёт</th><th class="num">ИИС</th><th class="num">Всего</th></tr></thead><tbody><tr><td>26 декабря 2026</td><td class="num">890 450 ₽</td><td class="num">394 200 ₽</td><td class="num">1 284 650 ₽</td></tr><tr><td>26 ноября 2026</td><td class="num">842 100 ₽</td><td class="num">373 500 ₽</td><td class="num">1 215 600 ₽</td></tr><tr><td>26 октября 2026</td><td class="num">806 700 ₽</td><td class="num">358 900 ₽</td><td class="num">1 165 600 ₽</td></tr></tbody></table></div><details class="details-block"><summary>Управление снимками</summary><p>Здесь будут удаление ошибочных снимков, автоматическое расписание и диагностика изменений состава. Удаление снимка не меняет текущий портфель.</p></details></article>
+      </div>
+      <div class="tab-panel" id="operations-panel" role="tabpanel" aria-labelledby="operations-tab" hidden>
+        <div class="two-columns"><article class="card"><div class="card-heading"><div><span class="section-kicker">Для честной доходности</span><h3>Пополнения и выводы</h3></div><button class="button secondary small-button" data-demo="Форма денежного потока открыта в демонстрационном режиме">Добавить поток</button></div><div class="operation-row"><span class="operation-date">20.12.2026</span><div><strong>Пополнение ИИС</strong><small>Только поток ИИС</small></div><b class="positive">+20 000 ₽</b></div><div class="operation-row"><span class="operation-date">05.12.2026</span><div><strong>Пополнение основного</strong><small>Зарплата</small></div><b class="positive">+30 000 ₽</b></div><p class="card-footnote">Покупки внутри портфеля сюда не добавляются. Потоки каждого счёта учитываются раздельно.</p></article><article class="card"><div class="card-heading"><div><span class="section-kicker">За 90 дней</span><h3>Расходы и комиссии</h3></div></div><div class="expense-total">145 820 ₽<span>потрачено</span></div><div class="expense-split"><span>Покупки <b>143 900 ₽</b></span><span>Комиссии и налоги <b>1 920 ₽</b></span></div><p class="card-footnote">Вывод денег — перевод себе, поэтому не считается расходом.</p></article></div>
+        <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Исполненные операции</span><h3>Журнал операций</h3></div><button class="button secondary small-button" data-demo="Ручная операция добавлена в демонстрационном журнале">Добавить вручную</button></div><div class="table-scroll"><table class="calendar-table"><thead><tr><th>Дата</th><th>Тип</th><th>Бумага</th><th>Счёт</th><th class="num">Сумма</th></tr></thead><tbody><tr><td>26.12.2026</td><td>Купон</td><td>ОФЗ 26240</td><td>ИИС</td><td class="num positive">+7 650 ₽</td></tr><tr><td>20.12.2026</td><td>Покупка</td><td>ОФЗ 26238 · 15 шт.</td><td>ИИС</td><td class="num negative">−15 450 ₽</td></tr><tr><td>05.12.2026</td><td>Покупка</td><td>LQDT · 10 шт.</td><td>Основной</td><td class="num negative">−15 320 ₽</td></tr><tr><td>01.12.2026</td><td>Комиссия</td><td>Брокерское обслуживание</td><td>Основной</td><td class="num negative">−290 ₽</td></tr></tbody></table></div></article>
+      </div>
+      <div class="tab-panel" id="settings-panel" role="tabpanel" aria-labelledby="settings-tab" hidden>
+        <div class="two-columns settings-grid"><article class="card"><div class="card-heading"><div><span class="section-kicker">Личная стратегия</span><h3>Профиль и лимиты</h3></div></div><form class="settings-form" data-demo-form><label>Тип плана<select><option>Пример: лестница + акции</option><option>Общий план без конкретных бумаг</option></select></label><label>Риск-профиль<select><option>Сбалансированный · 40 / 40 / 20</option><option>Консервативный</option><option>Рост</option></select></label><div class="form-row"><label>Цель подушки, ₽<input type="number" value="15000"></label><label>Лимит эмитента, %<input type="number" value="25"></label><label>Лимит сектора, %<input type="number" value="30"></label></div><button class="button primary" type="submit">Сохранить стратегию</button></form></article><article class="card"><div class="card-heading"><div><span class="section-kicker">Работает при запущенном скрипте</span><h3>Автоматизация</h3></div></div><form class="settings-form" data-demo-form><label>Снимки портфеля<select><option>Ежедневно</option><option>Еженедельно</option><option>Вручную</option></select></label><label>Обновление котировок<select><option>Раз в 6 часов</option><option>Раз в час</option><option>Вручную</option></select></label><div class="setting-status"><span>Последний снимок</span><b>26.12.2026, 18:00</b></div><div class="setting-status"><span>Последние котировки</span><b>26.12.2026, 18:05</b></div><button class="button secondary" type="submit">Сохранить расписание</button></form></article></div>
+        <article class="card broker-card"><div class="card-heading"><div><span class="section-kicker">Только чтение</span><h3>Синхронизация с брокером</h3></div><span class="status-ok">Подключено · 2 счёта</span></div><div class="broker-content"><div><p>Токен с правом <b>read-only</b> позволяет читать позиции и операции. Синхронизация одного счёта не меняет другой счёт и ручные позиции.</p><div class="broker-accounts"><span><i></i>Основной · синхронизирован сегодня</span><span><i></i>ИИС · синхронизирован сегодня</span></div></div><button class="button secondary" data-demo="Список счетов и выбор счёта обновлены в демонстрационном режиме">Выбрать счёт</button></div><details class="details-block"><summary>Токен и ручной ввод</summary><p>В рабочей версии здесь сохраняются read-only токен, выбранный счёт и время синхронизации. ИИС другого брокера можно вести вручную. В макете секретные поля и реальные подключения отсутствуют.</p></details></article>
+      </div>
+    </section>
+
+    <footer class="footer">Калькулятор дисциплины, а не индивидуальная инвестиционная рекомендация.<br>Статический макет · реальные счета и API не используются.</footer>
+  </main>
+
+  <dialog id="goal-dialog" aria-labelledby="goal-dialog-title"><form method="dialog" id="goal-form"><div class="dialog-heading"><h2 id="goal-dialog-title">Новая цель</h2><button class="icon-button" value="cancel" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div><label>Название<input required name="name" placeholder="Например, отпуск" maxlength="40"></label><label>Сумма цели, ₽<input required name="amount" type="number" min="1" placeholder="300000"></label><label>Взнос в месяц, ₽<input required name="monthly" type="number" min="1" placeholder="10000"></label><p class="card-footnote">В макете цель не сохраняется после закрытия страницы.</p><div class="dialog-actions"><button class="button secondary" value="cancel">Отмена</button><button class="button primary" id="create-goal" value="default">Создать цель</button></div></form></dialog>
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+  <script src="app.js"></script>
+</body>
+</html>
