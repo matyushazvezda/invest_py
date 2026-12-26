@@ -1,0 +1,43 @@
+# --- Персональные данные и секреты (НИКОГДА не коммитить) ---
+# портфель.json содержит позиции, настройки и может содержать API-токен T-Invest
+портфель.json
+портфель.db
+портфель.db-journal
+портфель.db-wal
+портфель.db-shm
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite3
+
+# Сгенерированный дашборд (содержит реальные цифры портфеля)
+дашборд.html
+
+# Локальные файлы с секретами / окружением
+.env
+.env.*
+secrets/
+*.secret
+*.token
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# --- Временное, логи, тестовые прогоны ---
+*.log
+tmp/
+temp/
+
+# --- IDE / ОС ---
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
