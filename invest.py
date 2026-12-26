@@ -559,6 +559,124 @@ def schedule_settings(pf):
     return {"snapshot": snap, "refresh_h": ref}
 
 
+def position_account_key(pos):
+    return str((pos or {}).get("account") or "broker")
+
+
+def account_meta_is_iis(account):
+    account = account or {}
+    return bool(account.get("is_iis")) or account.get("type") == "ACCOUNT_TYPE_IIS"
+
+
+def position_is_iis(pos, pf=None):
+    pos = pos or {}
+    if pos.get("is_iis") is not None:
+        return bool(pos.get("is_iis"))
+    if str(pos.get("account_type") or "") == "ACCOUNT_TYPE_IIS":
+        return True
+    key = position_account_key(pos)
+    if key == "iis":
+        return True
+    if key.startswith("tinvest:") and pf:
+        account_id = key.split(":", 1)[1]
+        for account in ((pf.get("tinvest") or {}).get("accounts") or []):
+            if str(account.get("id")) == account_id:
+                return bool(account.get("is_iis")) or account.get("type") == "ACCOUNT_TYPE_IIS"
+    return False
+
+
+def rows_for_contour(rows, contour="broker", pf=None, account_key=None):
+    if account_key:
+        return [r for r in rows if position_account_key(r.get("pos")) == account_key]
+    if contour == "all":
+        return list(rows)
+    want_iis = contour == "iis"
+    return [r for r in rows if position_is_iis(r.get("pos"), pf) == want_iis]
+
+
+def _flow_account_key(flow, legacy_account_id=None):
+    explicit = str((flow or {}).get("account_key") or "").strip()
+    if explicit:
+        return explicit
+    if (flow or {}).get("source") == "tinvest" and legacy_account_id:
+        return f"tinvest:{legacy_account_id}"
+    return str((flow or {}).get("account") or "broker")
+
+
+def flows_for_contour(flows, contour="broker", pf=None, account_key=None):
+    cfg = (pf or {}).get("tinvest") or {}
+    legacy_id = cfg.get("account_id")
+    accounts = {f"tinvest:{a.get('id')}": a for a in cfg.get("accounts") or []}
+    result = []
+    for flow in flows or []:
+        key = _flow_account_key(flow, legacy_id)
+        if account_key and key != account_key:
+            continue
+        if not account_key and contour != "all":
+            is_iis = key == "iis" or bool(flow.get("is_iis"))
+            if key in accounts:
+                is_iis = account_meta_is_iis(accounts[key])
+            if (contour == "iis") != is_iis:
+                continue
+        result.append(flow)
+    return result
+
+
+def _primary_broker_account_id(pf):
+    cfg = (pf or {}).get("tinvest") or {}
+    primary = str(cfg.get("primary_account_id") or "")
+    if primary:
+        return primary
+    legacy = str(cfg.get("account_id") or "")
+    accounts = {str(a.get("id")): a for a in cfg.get("accounts") or []}
+    if legacy and (legacy not in accounts or not account_meta_is_iis(accounts[legacy])):
+        return legacy
+    selected = cfg.get("selected_account_ids") or ([legacy] if legacy else [])
+    for account_id in selected:
+        if not account_meta_is_iis(accounts.get(str(account_id))):
+            return str(account_id)
+    return ""
+
+
+def cash_components(pf):
+    """Независимые денежные остатки по контурам и счетам без двойного счёта."""
+    pf = pf or {}
+    cfg = pf.get("tinvest") or {}
+    primary = _primary_broker_account_id(pf)
+    accounts = {str(a.get("id")): a for a in cfg.get("accounts") or []}
+    result = {"broker": float(pf.get("cash_rub", 0) or 0)}
+    if float(pf.get("cash_iis", 0) or 0):
+        result["iis"] = float(pf.get("cash_iis", 0) or 0)
+    for account_id, value in (cfg.get("cash_by_account") or {}).items():
+        account_id = str(account_id)
+        if account_id == primary and not account_meta_is_iis(accounts.get(account_id)):
+            result["broker"] = float(value or 0)
+        else:
+            result[f"tinvest:{account_id}"] = float(value or 0)
+    return result
+
+
+def main_cash(pf):
+    cfg = (pf or {}).get("tinvest") or {}
+    accounts = {str(a.get("id")): a for a in cfg.get("accounts") or []}
+    return sum(value for key, value in cash_components(pf).items()
+               if key == "broker" or not (
+                   key == "iis" or account_meta_is_iis(
+                       accounts.get(key.split(":", 1)[1]))))
+
+
+def account_cash(pf, account_key):
+    if account_key.startswith("tinvest:"):
+        account_id = account_key.split(":", 1)[1]
+        cfg = (pf or {}).get("tinvest") or {}
+        if account_id in (cfg.get("cash_by_account") or {}):
+            return float(cfg["cash_by_account"][account_id] or 0)
+        if account_id == _primary_broker_account_id(pf):
+            return float((pf or {}).get("cash_rub", 0) or 0)
+        return 0.0
+    return cash_components(pf).get(account_key, 0.0)
+
+
 def _fallback_sector(query, overrides):
     """Сектор строки без котировки: ручное переопределение → статичный
     словарь для тикеров (работает и без сети) → «прочее»."""
@@ -573,35 +691,32 @@ def _fallback_sector(query, overrides):
 
 
 def _dedupe_synced_rows(pf, rows):
-    """Убирает ручные дубли позиций Т-Инвестиций по фактическому SECID.
-
-    Сравнение только по query недостаточно: одна ОФЗ может быть записана
-    как SU... и как ISIN RU000.... Здесь котировки уже загружены, поэтому
-    обе строки имеют один q['secid']. ИИС и обычный счёт не смешиваются.
-    """
-    groups = {}
-    for r in rows:
-        if r.get("zero") or not r.get("q"):
+    """Убирает только ручные дубли той же бумаги на синхронизированном счёте."""
+    synced_groups = {}
+    for row in rows:
+        pos = row["pos"]
+        if row.get("zero") or not row.get("q") or pos.get("source") != "tinvest":
             continue
-        pos = r["pos"]
-        account = pos.get("account", "broker")
-        if account != "broker":
-            continue
-        key = (r["q"]["secid"], account)
-        groups.setdefault(key, []).append(r)
+        key = (row["q"]["secid"], position_account_key(pos))
+        synced_groups.setdefault(key, []).append(row)
 
     removed = set()
     removed_names = []
-    for group in groups.values():
-        synced = [r for r in group if r["pos"].get("source") == "tinvest"]
-        if len(group) < 2 or not synced:
-            continue
+    for (secid, account_key), synced in synced_groups.items():
         keeper = synced[0]
-        for donor in group:
-            if donor is keeper:
+        donors = []
+        for row in rows:
+            pos = row["pos"]
+            if row is keeper or row.get("zero") or not row.get("q"):
                 continue
-            # Если у брокерской строки нет средней, забираем её из ручной
-            # до удаления дубля — P&L не должен пропадать.
+            if row["q"]["secid"] != secid or pos.get("source") == "tinvest":
+                continue
+            # Ручной дубль удаляется только на обычном синхронизированном
+            # контуре. Ручной ИИС и позиции любых других счетов сохраняются.
+            if (position_account_key(pos) == "broker"
+                    and not position_is_iis(keeper["pos"], pf)):
+                donors.append(row)
+        for donor in donors:
             for field in ("avg_price", "avg_price_pct"):
                 if (keeper["pos"].get(field) in (None, "")
                         and donor["pos"].get(field) not in (None, "")):
@@ -1104,7 +1219,10 @@ def init_db():
     return conn
 
 
-def save_run(amount, total, cash, rows, plan):
+SNAPSHOT_CASH_SECID = "__CASH_RUB__"
+
+
+def save_run(amount, total, cash, rows, plan, cash_by_account=None):
     conn = init_db()
     cur = conn.cursor()
     cur.execute("INSERT INTO runs(ts, amount, total, cash) VALUES(?,?,?,?)",
@@ -1122,7 +1240,15 @@ def save_run(amount, total, cash, rows, plan):
              (q["full_price"] if q and q["kind"] == "bond"
               else (q["price"] if q else None)),
              r["value"], (q["kind"] if q else "unknown"),
-             pos.get("account", "broker")))
+             position_account_key(pos)))
+    for account_key, value in (cash_by_account or {}).items():
+        value = float(value or 0)
+        if not value:
+            continue
+        cur.execute(
+            "INSERT INTO run_items VALUES(?,?,?,?,?,?,?,?)",
+            (run_id, SNAPSHOT_CASH_SECID, "Свободные деньги", 1,
+             value, value, "cash", account_key))
     for step, text, cost in plan:
         cur.execute("INSERT INTO run_plans VALUES(?,?,?,?)",
                     (run_id, step, text, cost))
@@ -1137,6 +1263,62 @@ def load_history():
         "SELECT ts, total FROM runs ORDER BY ts").fetchall()
     conn.close()
     return rows
+
+
+def load_contour_history(contour="broker", pf=None):
+    """Единая серия контура по позициям снимков, без скачка на старом ИИС.
+
+    В старых снимках runs.cash относится к основному счёту. В новых кэш
+    каждого счёта хранится отдельной строкой run_items в прежней схеме.
+    """
+    conn = init_db()
+    runs = conn.execute("SELECT id, ts, total, cash FROM runs ORDER BY ts").fetchall()
+    cfg = (pf or {}).get("tinvest") or {}
+    account_meta = {f"tinvest:{a.get('id')}": a for a in cfg.get("accounts") or []}
+    result = []
+    cash_start = None
+    for run_id, ts, run_total, run_cash in runs:
+        items = conn.execute(
+            "SELECT secid, value, kind, account FROM run_items WHERE run_id=?",
+            (run_id,)).fetchall()
+        has_cash_rows = any(kind == "cash" or secid == SNAPSHOT_CASH_SECID
+                            for secid, _, kind, _ in items)
+        if has_cash_rows and cash_start is None:
+            cash_start = ts
+        totals = {"broker": 0.0, "iis": 0.0}
+        for secid, value, kind, account in items:
+            is_cash = kind == "cash" or secid == SNAPSHOT_CASH_SECID
+            if not items:
+                continue
+            account = account or "broker"
+            is_iis = account == "iis" or account_meta_is_iis(account_meta.get(account))
+            bucket = "iis" if is_iis else "broker"
+            if not is_cash:
+                totals[bucket] += float(value or 0)
+        if contour == "all":
+            if has_cash_rows:
+                total = sum(float(value or 0) for _, value, _, _ in items)
+            else:
+                total = float(run_total or 0)
+        else:
+            total = totals[contour]
+            if contour == "broker":
+                total += (sum(float(value or 0) for secid, value, kind, account in items
+                              if (kind == "cash" or secid == SNAPSHOT_CASH_SECID)
+                              and not ((account or "broker") == "iis"
+                                       or account_meta_is_iis(
+                                           account_meta.get(account or "broker"))))
+                          if has_cash_rows else float(run_cash or 0))
+            elif has_cash_rows:
+                total += sum(float(value or 0) for secid, value, kind, account in items
+                             if (kind == "cash" or secid == SNAPSHOT_CASH_SECID)
+                             and ((account or "broker") == "iis"
+                                  or account_meta_is_iis(
+                                      account_meta.get(account or "broker"))))
+        result.append((ts, total))
+    conn.close()
+    load_contour_history.cash_start = cash_start
+    return result
 
 
 def load_snapshots():
@@ -1169,7 +1351,8 @@ def load_run_details():
     details = []
     for run_id, ts, total in runs:
         items = conn.execute(
-            "SELECT secid, qty FROM run_items WHERE run_id=?", (run_id,)).fetchall()
+            "SELECT secid, qty FROM run_items WHERE run_id=? AND kind != 'cash'",
+            (run_id,)).fetchall()
         details.append((ts, total, {secid: float(qty) for secid, qty in items}))
     conn.close()
     return details
@@ -1384,6 +1567,61 @@ def benchmark_performance(history, flows, imoex):
         "flows_count": len(parsed_flows),
         "imoex_start_date": imoex_start_date, "imoex_end_date": imoex_end_date,
     }
+
+
+def weighted_bond_ytm(rows):
+    """Средняя YTM по полной стоимости облигаций и доля известных данных."""
+    bond_value = known_value = weighted = 0.0
+    for row in rows:
+        q = row.get("q")
+        if row.get("zero") or not q or q.get("kind") != "bond":
+            continue
+        value = float(row.get("value") or 0)
+        bond_value += value
+        try:
+            ytm = float(q.get("ytm"))
+        except (TypeError, ValueError):
+            continue
+        if value > 0:
+            known_value += value
+            weighted += ytm * value
+    return {
+        "ytm": weighted / known_value if known_value else None,
+        "coverage": known_value / bond_value if bond_value else 0.0,
+        "bond_value": bond_value,
+        "known_value": known_value,
+    }
+
+
+def modified_dietz_for_history(history, flows, days=365, today=None):
+    """Доходность контура через тот же Modified Dietz, без сравнения с индексом."""
+    today = today or datetime.date.today()
+    parsed = []
+    for ts, value in history or []:
+        try:
+            dt = datetime.datetime.fromisoformat(ts)
+        except (TypeError, ValueError):
+            continue
+        parsed.append((dt, value))
+    parsed.sort(key=lambda item: item[0])
+    cutoff = datetime.datetime.combine(today - datetime.timedelta(days=days),
+                                       datetime.time.max)
+    older = [item for item in parsed if item[0] <= cutoff]
+    newer = [item for item in parsed if item[0] > cutoff]
+    selected = ([older[-1]] if older else []) + newer
+    if len(selected) < 2:
+        selected = parsed
+    if len(selected) < 2:
+        return {"ok": False, "reason": "Нужны минимум два снимка счёта."}
+    constant_index = {dt.date().isoformat(): 100.0 for dt, _ in selected}
+    result = benchmark_performance(
+        [(dt.isoformat(), value) for dt, value in selected], flows, constant_index)
+    if result.get("ok"):
+        start_day = datetime.datetime.fromisoformat(selected[0][0]).date() \
+            if isinstance(selected[0][0], str) else selected[0][0].date()
+        result["period_days"] = max((today - start_day).days, 1)
+        result["full_period"] = result["period_days"] >= days
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -2223,7 +2461,7 @@ def build_coupons_section(active_rows, iis_type=1):
         if not q or q["kind"] != "bond":
             continue
         qty = float(r["pos"].get("qty", 0))
-        is_iis = r["pos"].get("account", "broker") == "iis"
+        is_iis = position_is_iis(r["pos"])
         if is_iis:
             annual_iis += q.get("coupon_yield_year", 0) * qty
         else:
@@ -2236,7 +2474,7 @@ def build_coupons_section(active_rows, iis_type=1):
             upcoming.append({
                 "date": nc,
                 "name": r["pos"].get("note") or q["name"],
-                "account": "iis" if is_iis else "broker",
+                "account": position_account_key(r["pos"]), "is_iis": is_iis,
                 "qty": qty,
                 "gross": gross,
                 "net": net,
@@ -2249,8 +2487,8 @@ def build_coupons_section(active_rows, iis_type=1):
     annual_br_net = annual_br * (1.0 - NDFL_RATE)
     rows_html = ""
     for u in upcoming[:10]:
-        acc = '<span class="badge iis">ИИС</span>' if u["account"] == "iis" else ""
-        tax_lbl = "полностью" if u["account"] == "iis" else "−13%"
+        acc = '<span class="badge iis">ИИС</span>' if u["is_iis"] else ""
+        tax_lbl = "полностью" if u["is_iis"] else "−13%"
         dt = date_ru(u["date"])
         rows_html += (
             f'<tr><td>{dt}</td>'
@@ -2296,7 +2534,7 @@ def build_dividends_card(active_rows, dividends, dividends_error=None):
             continue
         qty = float(row["pos"].get("qty", 0))
         annual = float(q.get("coupon_yield_year", 0)) * qty
-        if row["pos"].get("account", "broker") == "iis":
+        if position_is_iis(row["pos"]):
             annual_iis += annual
         else:
             annual_br += annual
@@ -2328,7 +2566,7 @@ def build_dividends_card(active_rows, dividends, dividends_error=None):
 
     body = ""
     for item in (dividends or [])[:30]:
-        acc = ' <span class="badge iis">ИИС</span>' if item["account"] == "iis" else ""
+        acc = ' <span class="badge iis">ИИС</span>' if (item.get("is_iis") or item["account"] == "iis") else ""
         yield_cell = (f'{item["yield_current"]:.2f}%'
                       if item.get("yield_current") is not None else "—")
         currency = "₽" if item["currency"] == "rub" else item["currency"].upper()
@@ -2538,7 +2776,7 @@ def _month_end(year, month):
 
 def _income_tax_factor(row):
     """Зачисление на брокерский после НДФЛ; на ИИС — без текущего удержания."""
-    return 1.0 if row["pos"].get("account", "broker") == "iis" else 1.0 - NDFL_RATE
+    return 1.0 if position_is_iis(row["pos"]) else 1.0 - NDFL_RATE
 
 
 def _present_value(flows, annual_yield, today):
@@ -2818,7 +3056,7 @@ def build_maturity_card(analysis):
 
     detail_rows = ""
     for item in maturities:
-        acc = ' <span class="badge iis">ИИС</span>' if item["account"] == "iis" else ""
+        acc = ' <span class="badge iis">ИИС</span>' if (item.get("is_iis") or item["account"] == "iis") else ""
         detail_rows += (f'<tr><td>{html_mod.escape(item["name"])}{acc}'
                         f'<div class="muted">{html_mod.escape(item["secid"])}</div></td>'
                         f'<td>{date_ru(item["date"])}</td>'
@@ -3233,7 +3471,7 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
         iis_cfg = pf.get("iis")
     cushion_target = profile["cushion_target"]
     iis_value = sum(r["value"] for r in active_rows
-                    if r["pos"].get("account", "broker") == "iis")
+                    if position_is_iis(r["pos"]))
     iis_type = iis_info(iis_cfg, today)["type"]
 
     # Суммарный P&L по позициям, где указана средняя цена
@@ -3840,22 +4078,24 @@ def _tinvest_operations_by_cursor(account_id, token, from_dt, to_dt,
     return operations, warning
 
 
-def _tinvest_flow_key(flow):
+def _tinvest_flow_key(flow, legacy_account_id=None):
     date = str(flow.get("date") or "")[:10]
     if not date:
         return None
     try:
-        return date, round(float(flow.get("amount") or 0), 2)
+        return (_flow_account_key(flow, legacy_account_id), date,
+                round(float(flow.get("amount") or 0), 2))
     except (TypeError, ValueError):
         return None
 
 
-def _dedupe_tinvest_flows(flows):
+def _dedupe_tinvest_flows(flows, legacy_account_id=None):
     unique = []
     seen = set()
     removed = 0
     for flow in flows:
-        key = _tinvest_flow_key(flow) if flow.get("source") == "tinvest" else None
+        key = (_tinvest_flow_key(flow, legacy_account_id)
+               if flow.get("source") == "tinvest" else None)
         if key is not None and key in seen:
             removed += 1
             continue
@@ -3895,161 +4135,367 @@ def _position_query_key(pos):
     return str(pos.get("query") or "").strip().upper()
 
 
-def tinvest_sync(pf, token=None):
-    """Синхронизация брокерского счёта: позиции, кэш RUB, вводы/выводы в flows.
+def tinvest_account_type_label(account):
+    return {
+        "ACCOUNT_TYPE_BROKER": "Обычный счёт",
+        "ACCOUNT_TYPE_IIS": "ИИС",
+        "ACCOUNT_TYPE_INVEST_BOX": "Инвесткопилка",
+    }.get(str((account or {}).get("type") or ""), "Другой счёт")
 
-    Старые позиции Т-Инвестиций заменяются. Совпадающие ручные позиции
-    обычного счёта убираются, чтобы бумага не считалась дважды; ручные
-    позиции ИИС и других счетов сохраняются.
-    """
-    cfg = pf.get("tinvest") or {}
+
+def tinvest_accounts(pf, token=None):
+    """Получает и сохраняет метаданные счетов, не выбирая их за пользователя."""
+    cfg = pf.setdefault("tinvest", {})
     token = token or cfg.get("token") or os.environ.get("TINVEST_TOKEN")
     if not token:
         raise ValueError("Не задан токен Т-Инвестиций (read-only)")
-    account_id = cfg.get("account_id")
-    if not account_id:
-        acc = _tinvest_request(
-            "tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts", {}, token)
-        accounts = acc.get("accounts") or []
-        if not accounts:
-            raise ValueError("Токен принят, но счетов не видно")
-        account_id = accounts[0]["id"]
-        cfg["account_id"] = account_id
-    portfolio = _tinvest_request(
-        "tinkoff.public.invest.api.contract.v1.OperationsService/GetPortfolio",
-        {"accountId": account_id}, token)
-    positions = _tinvest_request(
-        "tinkoff.public.invest.api.contract.v1.OperationsService/GetPositions",
-        {"accountId": account_id}, token)
-
-    synced = []
-    for p in portfolio.get("positions", []):
-        qty = _money(p.get("quantity"))
-        if qty <= 0:
+    data = _tinvest_request(
+        "tinkoff.public.invest.api.contract.v1.UsersService/GetAccounts", {}, token)
+    accounts = []
+    for raw in data.get("accounts") or []:
+        account_id = str(raw.get("id") or "")
+        if not account_id:
             continue
-        ins = tinvest_instrument(p.get("instrumentUid"), token)
-        item = {"query": ins["query"], "qty": qty, "account": "broker",
-                "note": ins["name"], "source": "tinvest",
-                "tinvest_uid": p.get("instrumentUid", ""),
-                "tinvest_figi": ins.get("figi", "")}
-        if ins["kind"] == "stock":  # для акций средняя цена в ₽
-            avg = _money(p.get("averagePositionPrice"))
-            if avg > 0:
-                item["avg_price"] = round(avg, 4)
-        else:
-            # У облигаций Т-Банк отдаёт среднюю отдельно в пунктах —
-            # процентах от номинала. В рубли переведём после получения
-            # FACEVALUE из MOEX. Если поля нет, сохраним ручную среднюю.
-            avg_pct = _money(p.get("averagePositionPricePt"))
-            if avg_pct > 0:
-                item["avg_price_pct"] = round(avg_pct, 6)
-        synced.append(item)
+        account_type = str(raw.get("type") or "")
+        accounts.append({
+            "id": account_id,
+            "name": str(raw.get("name") or f"Счёт {account_id}"),
+            "type": account_type,
+            "type_label": tinvest_account_type_label(raw),
+            "is_iis": account_type == "ACCOUNT_TYPE_IIS",
+            "openedDate": str(raw.get("openedDate") or ""),
+            "status": str(raw.get("status") or ""),
+        })
+    if not accounts:
+        raise ValueError("Токен принят, но счетов не видно")
+    cfg["accounts"] = accounts
+    known = {a["id"] for a in accounts}
+    selected = [str(a) for a in cfg.get("selected_account_ids") or [] if str(a) in known]
+    legacy = str(cfg.get("account_id") or "")
+    if not selected and legacy in known:
+        selected = [legacy]
+    cfg["selected_account_ids"] = selected
+    return accounts
 
-    old_manual = [p for p in pf["positions"] if p.get("source") != "tinvest"]
-    manual_broker = {}
-    for p in old_manual:
-        if p.get("account", "broker") == "broker":
-            manual_broker.setdefault(_position_query_key(p), p)
 
-    synced_keys = set()
-    for item in synced:
-        key = _position_query_key(item)
-        synced_keys.add(key)
-        old = manual_broker.get(key)
-        # У облигаций API может не отдать среднюю цену: сохраняем её из
-        # прежней ручной строки, чтобы не потерять P&L после объединения.
-        if old and not item.get("avg_price") and old.get("avg_price") is not None:
-            item["avg_price"] = old["avg_price"]
+def _selected_account_ids(cfg):
+    selected = [str(a) for a in cfg.get("selected_account_ids") or [] if str(a)]
+    legacy = str(cfg.get("account_id") or "")
+    if not selected and legacy:
+        selected = [legacy]
+    return list(dict.fromkeys(selected))
 
-    manual = []
-    removed_duplicates = 0
-    for p in old_manual:
-        same_broker_position = (
-            p.get("account", "broker") == "broker"
-            and _position_query_key(p) in synced_keys)
-        if same_broker_position:
-            removed_duplicates += 1
-        else:
-            manual.append(p)
-    pf["positions"] = manual + synced
-    cash_rub = sum(_money(m) for m in positions.get("money", [])
-                   if m.get("currency", "rub").lower() == "rub")
-    pf["cash_rub"] = round(cash_rub, 2)
 
-    # вводы/выводы за 400 дней -> денежные потоки для сравнения с IMOEX
+def _tinvest_account_meta(cfg, account_id):
+    for account in cfg.get("accounts") or []:
+        if str(account.get("id")) == str(account_id):
+            normalized = dict(account)
+            normalized["is_iis"] = bool(account.get("is_iis")) or \
+                account.get("type") == "ACCOUNT_TYPE_IIS"
+            normalized.setdefault("name", f"Счёт {account_id}")
+            normalized.setdefault("type_label", tinvest_account_type_label(account))
+            return normalized
+    return {"id": str(account_id), "name": f"Счёт {account_id}",
+            "type": "ACCOUNT_TYPE_BROKER", "type_label": "Обычный счёт",
+            "is_iis": False, "openedDate": ""}
+
+
+def _owned_tinvest_position(pos, account_id, cfg):
+    if pos.get("source") != "tinvest":
+        return False
+    if str(pos.get("account_id") or "") == str(account_id):
+        return True
+    legacy = str(cfg.get("account_id") or "")
+    return (not pos.get("account_id") and str(account_id) == legacy
+            and pos.get("account", "broker") in ("broker", f"tinvest:{legacy}"))
+
+
+def _payment_batches(cfg, account_id, now):
+    meta = _tinvest_account_meta(cfg, account_id)
+    opened = str(meta.get("openedDate") or "")
+    try:
+        start = datetime.datetime.fromisoformat(opened.replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=datetime.timezone.utc)
+    except (ValueError, TypeError):
+        start = now - datetime.timedelta(days=400)
+    batches = []
+    while start < now:
+        end = min(now, start + datetime.timedelta(days=365))
+        batches.append((start.isoformat(), end.isoformat()))
+        start = end
+    return batches or [((now - datetime.timedelta(days=400)).isoformat(), now.isoformat())]
+
+
+def tinvest_payment_history(pf, account_id, token=None, force=False):
+    """Исполненные купоны/дивиденды с годовыми батчами и кэшем в JSON."""
+    cfg = pf.setdefault("tinvest", {})
+    token = token or cfg.get("token") or os.environ.get("TINVEST_TOKEN")
+    if not token:
+        return [], "Нет read-only токена"
+    caches = cfg.setdefault("payments_cache", {})
+    cached = caches.get(str(account_id)) or {}
+    cached_at = None
+    try:
+        cached_at = datetime.datetime.fromisoformat(str(cached.get("cached_at") or ""))
+    except ValueError:
+        pass
+    if (not force and cached_at
+            and datetime.datetime.now() - cached_at < datetime.timedelta(hours=12)):
+        return list(cached.get("items") or []), cached.get("warning")
+
     now = datetime.datetime.now(datetime.timezone.utc)
-    operations, operations_warning = _tinvest_operations_by_cursor(
-        account_id, token, (now - datetime.timedelta(days=400)).isoformat(),
-        now.isoformat())
-    pf["flows"], flows_duplicates_removed = _dedupe_tinvest_flows(pf.get("flows", []))
-    flows_added = 0
-    existing_ids = {f.get("id") for f in pf["flows"]
-                    if f.get("source") == "tinvest" and f.get("id")}
-    existing_keys = {_tinvest_flow_key(f) for f in pf["flows"]
-                     if f.get("source") == "tinvest"}
-    for op in operations:
-        otype = _tinvest_operation_type(op)
-        if otype not in ("OPERATION_TYPE_INPUT", "OPERATION_TYPE_OUTPUT"):
+    payments = []
+    warnings = []
+    seen = set()
+    for from_dt, to_dt in _payment_batches(cfg, account_id, now):
+        operations, warning = _tinvest_operations_by_cursor(
+            account_id, token, from_dt, to_dt)
+        if warning:
+            warnings.append(warning)
+        for op in operations:
+            otype = _tinvest_operation_type(op)
+            if otype not in ("OPERATION_TYPE_COUPON", "OPERATION_TYPE_DIVIDEND"):
+                continue
+            item = {
+                "id": op.get("id") or "", "date": op.get("date", "")[:10],
+                "type": otype, "amount": abs(_money(op.get("payment"))),
+                "instrumentUid": op.get("instrumentUid") or "",
+                "figi": op.get("figi") or "",
+                "account_key": f"tinvest:{account_id}",
+            }
+            key = (item["id"], item["date"], round(item["amount"], 2),
+                   item["instrumentUid"])
+            if key in seen:
+                continue
+            seen.add(key)
+            payments.append(item)
+    payments.sort(key=lambda item: item["date"])
+    warning = " ".join(dict.fromkeys(warnings)) or None
+    caches[str(account_id)] = {
+        "cached_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "items": payments, "warning": warning,
+    }
+    return payments, warning
+
+
+def tinvest_cached_payments(pf, account_keys=None):
+    cfg = (pf or {}).get("tinvest") or {}
+    allowed = set(account_keys) if account_keys is not None else None
+    result = []
+    for account_id, cache in (cfg.get("payments_cache") or {}).items():
+        key = f"tinvest:{account_id}"
+        if allowed is not None and key not in allowed:
             continue
-        amount = _money(op.get("payment"))
-        if otype == "OPERATION_TYPE_OUTPUT":
-            amount = -abs(amount)
-        else:
-            amount = abs(amount)
-        flow = {
-            "date": op.get("date", "")[:10], "amount": round(amount, 2),
-            "note": "Т-Инвестиции: " + _tinvest_operation_label(otype),
-            "source": "tinvest", "id": op.get("id")}
-        op_id = op.get("id")
-        key = _tinvest_flow_key(flow)
-        if ((op_id and op_id in existing_ids)
-                or (key is not None and key in existing_keys)):
-            continue
-        pf["flows"].append(flow)
-        if op_id:
-            existing_ids.add(op_id)
-        if key is not None:
-            existing_keys.add(key)
-        flows_added += 1
+        result.extend(cache.get("items") or [])
+    return result
+
+
+def tinvest_sync(pf, token=None):
+    """Синхронизирует каждый выбранный счёт независимо от остальных."""
+    cfg = pf.setdefault("tinvest", {})
+    token = token or cfg.get("token") or os.environ.get("TINVEST_TOKEN")
+    if not token:
+        raise ValueError("Не задан токен Т-Инвестиций (read-only)")
+    if not cfg.get("accounts"):
+        try:
+            tinvest_accounts(pf, token)
+        except Exception:
+            if not cfg.get("account_id"):
+                raise
+    selected = _selected_account_ids(cfg)
+    if not selected and cfg.get("accounts"):
+        selected = [cfg["accounts"][0]["id"]]
+    if not selected:
+        raise ValueError("Выберите хотя бы один счёт для синхронизации")
+    cfg["selected_account_ids"] = selected
+    if not cfg.get("account_id"):
+        cfg["account_id"] = selected[0]
+    if not cfg.get("primary_account_id"):
+        for account_id in selected:
+            if not _tinvest_account_meta(cfg, account_id).get("is_iis"):
+                cfg["primary_account_id"] = account_id
+                break
+
+    total_positions = total_cash = flows_added = 0
+    removed_duplicates = flows_duplicates_removed = 0
+    warnings = []
+    synced_accounts = []
+    cash_by_account = cfg.setdefault("cash_by_account", {})
+    now = datetime.datetime.now(datetime.timezone.utc)
+
+    for account_id in selected:
+        meta = _tinvest_account_meta(cfg, account_id)
+        portfolio = _tinvest_request(
+            "tinkoff.public.invest.api.contract.v1.OperationsService/GetPortfolio",
+            {"accountId": account_id}, token)
+        positions = _tinvest_request(
+            "tinkoff.public.invest.api.contract.v1.OperationsService/GetPositions",
+            {"accountId": account_id}, token)
+
+        previous = list(pf.get("positions") or [])
+        preserved = [p for p in previous if not _owned_tinvest_position(p, account_id, cfg)]
+        average_donors = {}
+        for pos in previous:
+            if (_owned_tinvest_position(pos, account_id, cfg)
+                    or (not meta.get("is_iis") and pos.get("source") != "tinvest"
+                        and pos.get("account", "broker") == "broker")):
+                average_donors.setdefault(_position_query_key(pos), pos)
+
+        synced = []
+        for raw in portfolio.get("positions", []):
+            qty = _money(raw.get("quantity"))
+            if qty <= 0:
+                continue
+            ins = tinvest_instrument(raw.get("instrumentUid"), token)
+            item = {
+                "query": ins["query"], "qty": qty,
+                "account": f"tinvest:{account_id}", "account_id": str(account_id),
+                "account_type": meta.get("type", ""),
+                "account_name": meta.get("name") or str(account_id),
+                "is_iis": bool(meta.get("is_iis")),
+                "note": ins["name"], "source": "tinvest",
+                "tinvest_uid": raw.get("instrumentUid", ""),
+                "tinvest_figi": ins.get("figi", ""),
+            }
+            if ins["kind"] == "stock":
+                avg = _money(raw.get("averagePositionPrice"))
+                if avg > 0:
+                    item["avg_price"] = round(avg, 4)
+            else:
+                avg_pct = _money(raw.get("averagePositionPricePt"))
+                if avg_pct > 0:
+                    item["avg_price_pct"] = round(avg_pct, 6)
+            donor = average_donors.get(_position_query_key(item))
+            if donor:
+                for field in ("avg_price", "avg_price_pct"):
+                    if item.get(field) in (None, "") and donor.get(field) not in (None, ""):
+                        item[field] = donor[field]
+            synced.append(item)
+
+        synced_keys = {_position_query_key(item) for item in synced}
+        kept = []
+        for pos in preserved:
+            manual_duplicate = (
+                not meta.get("is_iis") and pos.get("source") != "tinvest"
+                and pos.get("account", "broker") == "broker"
+                and _position_query_key(pos) in synced_keys)
+            if manual_duplicate:
+                removed_duplicates += 1
+            else:
+                kept.append(pos)
+        pf["positions"] = kept + synced
+
+        cash_rub = round(sum(_money(m) for m in positions.get("money", [])
+                             if m.get("currency", "rub").lower() == "rub"), 2)
+        cash_by_account[str(account_id)] = cash_rub
+        if str(account_id) == _primary_broker_account_id(pf) and not meta.get("is_iis"):
+            pf["cash_rub"] = cash_rub
+        total_positions += len(synced)
+        total_cash += cash_rub
+
+        operations, warning = _tinvest_operations_by_cursor(
+            account_id, token, (now - datetime.timedelta(days=400)).isoformat(),
+            now.isoformat())
+        if warning:
+            warnings.append(f"{meta.get('name')}: {warning}")
+        pf["flows"], removed = _dedupe_tinvest_flows(
+            pf.get("flows", []), legacy_account_id=cfg.get("account_id"))
+        flows_duplicates_removed += removed
+        existing_ids = {
+            (_flow_account_key(f, cfg.get("account_id")), f.get("id"))
+            for f in pf["flows"] if f.get("source") == "tinvest" and f.get("id")}
+        existing_keys = {_tinvest_flow_key(f, cfg.get("account_id"))
+                         for f in pf["flows"] if f.get("source") == "tinvest"}
+        account_key = f"tinvest:{account_id}"
+        for op in operations:
+            otype = _tinvest_operation_type(op)
+            if otype not in ("OPERATION_TYPE_INPUT", "OPERATION_TYPE_OUTPUT"):
+                continue
+            amount = _money(op.get("payment"))
+            amount = -abs(amount) if otype == "OPERATION_TYPE_OUTPUT" else abs(amount)
+            flow = {
+                "date": op.get("date", "")[:10], "amount": round(amount, 2),
+                "note": f"Т-Инвестиции · {meta.get('name')}: "
+                        + _tinvest_operation_label(otype),
+                "source": "tinvest", "id": op.get("id"),
+                "account_key": account_key, "account_id": str(account_id),
+                "is_iis": bool(meta.get("is_iis")),
+            }
+            op_id = op.get("id")
+            id_key = (account_key, op_id)
+            key = _tinvest_flow_key(flow, cfg.get("account_id"))
+            if ((op_id and id_key in existing_ids)
+                    or (key is not None and key in existing_keys)):
+                continue
+            pf["flows"].append(flow)
+            if op_id:
+                existing_ids.add(id_key)
+            if key is not None:
+                existing_keys.add(key)
+            flows_added += 1
+
+        if cfg.get("sync_payments", True):
+            try:
+                _, payment_warning = tinvest_payment_history(pf, account_id, token)
+                if payment_warning:
+                    warnings.append(f"{meta.get('name')}: {payment_warning}")
+            except Exception as exc:
+                warnings.append(f"{meta.get('name')}: выплаты недоступны: {str(exc)[:120]}")
+        synced_accounts.append({"account_id": str(account_id), "positions": len(synced),
+                                "cash": cash_rub, "name": meta.get("name")})
+
     pf["flows"].sort(key=lambda x: x.get("date", ""))
     cfg["last_sync"] = datetime.datetime.now().isoformat(timespec="seconds")
-    pf["tinvest"] = cfg
-    return {"positions": len(synced), "cash": cash_rub, "flows_added": flows_added,
+    return {"positions": total_positions, "cash": total_cash, "flows_added": flows_added,
             "duplicates_removed": removed_duplicates,
             "flows_duplicates_removed": flows_duplicates_removed,
-            "operations_warning": operations_warning, "account_id": account_id}
+            "operations_warning": " ".join(warnings) or None,
+            "account_id": cfg.get("account_id"), "accounts": synced_accounts}
 
 
 def tinvest_operations(pf, days=90):
-    """Операции брокерского счёта за days дней (для вкладки «Операции»)."""
+    """Исполненные операции всех выбранных счетов за выбранный период."""
     cfg = pf.get("tinvest") or {}
     token = cfg.get("token") or os.environ.get("TINVEST_TOKEN")
-    if not token or not cfg.get("account_id"):
+    account_ids = _selected_account_ids(cfg)
+    if not token or not account_ids:
         return [], "Нет токена/счёта: сначала выполните синхронизацию."
     now = datetime.datetime.now(datetime.timezone.utc)
-    operations, warning = _tinvest_operations_by_cursor(
-        cfg["account_id"], token, (now - datetime.timedelta(days=days)).isoformat(),
-        now.isoformat())
     out = []
-    for op in operations:
-        otype = _tinvest_operation_type(op)
-        name = ""
-        if op.get("instrumentUid"):
-            try:
-                name = tinvest_instrument(op["instrumentUid"], token)["name"]
-            except Exception:
-                name = ""
-        amount = _money(op.get("payment"))
-        if otype == "OPERATION_TYPE_BUY":
-            amount = -abs(amount)
-        elif otype == "OPERATION_TYPE_SELL":
-            amount = abs(amount)
-        out.append({
-            "date": op.get("date", "")[:10], "type": otype,
-            "label": _tinvest_operation_label(otype),
-            "name": name, "qty": float(op.get("quantity") or 0),
-            "amount": amount, "source": "tinvest"})
-    return out, warning
+    warnings = []
+    for account_id in account_ids:
+        meta = _tinvest_account_meta(cfg, account_id)
+        operations, warning = _tinvest_operations_by_cursor(
+            account_id, token, (now - datetime.timedelta(days=days)).isoformat(),
+            now.isoformat())
+        if warning:
+            warnings.append(f"{meta.get('name')}: {warning}")
+        for op in operations:
+            otype = _tinvest_operation_type(op)
+            name = ""
+            if op.get("instrumentUid"):
+                try:
+                    name = tinvest_instrument(op["instrumentUid"], token)["name"]
+                except Exception:
+                    name = ""
+            amount = _money(op.get("payment"))
+            if otype == "OPERATION_TYPE_BUY":
+                amount = -abs(amount)
+            elif otype == "OPERATION_TYPE_SELL":
+                amount = abs(amount)
+            out.append({
+                "date": op.get("date", "")[:10], "type": otype,
+                "label": _tinvest_operation_label(otype),
+                "name": name, "qty": float(op.get("quantity") or 0),
+                "amount": amount, "source": "tinvest",
+                "account_key": f"tinvest:{account_id}",
+                "account_name": meta.get("name"), "is_iis": bool(meta.get("is_iis")),
+                "instrumentUid": op.get("instrumentUid") or "",
+                "figi": op.get("figi") or "",
+            })
+    out.sort(key=lambda item: item["date"], reverse=True)
+    return out, " ".join(warnings) or None
 
 
 def _api_date(value):
@@ -4538,9 +4984,10 @@ class AppState:
             self.rows, self.cache = value_portfolio(pf, cache=seed)
             self.bond_schedules, self.bond_schedule_errors = load_bond_schedules(
                 self.rows, force=refresh_quotes)
-            self.cash = float(pf.get("cash_rub", 0))
+            self.cash = main_cash(pf)
             self.fee_pct = float(pf.get("broker_fee_pct", DEFAULT_BROKER_FEE_PCT))
-            self.plan = build_plan(self.amount, today, self.rows, self.cache,
+            main_rows = rows_for_contour(self.rows, "broker", pf)
+            self.plan = build_plan(self.amount, today, main_rows, self.cache,
                                    self.cash, fee_pct=self.fee_pct, pf=pf)
             if refresh_quotes:
                 self.last_refresh_dt = datetime.datetime.now()
@@ -4561,10 +5008,12 @@ class AppState:
                         self.operations, self.ops_error = [], f"Операции недоступны: {e}"
             run_id = None
             if save_db:
-                total = sum(r["value"] for r in self.rows if not r.get("zero")) + self.cash
-                run_id = save_run(self.amount, total, self.cash, self.rows, self.plan)
+                total = sum(r["value"] for r in rows_for_contour(self.rows, "broker", pf)
+                            if not r.get("zero")) + self.cash
+                run_id = save_run(self.amount, total, self.cash, self.rows, self.plan,
+                                  cash_by_account=cash_components(pf))
                 self.last_snapshot_dt = datetime.datetime.now()
-            history = load_history()
+            history = load_contour_history("broker", pf)
             imoex, imoex_error = load_imoex(history, force=refresh_quotes)
             key_rate = load_key_rate()
             reminders = build_reminders(self.rows, today, iis_cfg=pf.get("iis"))
@@ -4709,7 +5158,11 @@ def make_handler(state: AppState):
                         msg = f"Удалено: {removed.get('note', removed['query'])}"
                     elif action == "cash":
                         pf["cash_rub"] = float(data["cash_rub"])
-                        msg = "Свободные деньги обновлены"
+                        primary = _primary_broker_account_id(pf)
+                        if primary:
+                            pf.setdefault("tinvest", {}).setdefault(
+                                "cash_by_account", {})[primary] = pf["cash_rub"]
+                        msg = "Свободные деньги основного контура обновлены"
                     elif action == "fee":
                         pf["broker_fee_pct"] = max(0.0, float(data["broker_fee_pct"]))
                         msg = f"Комиссия обновлена: {pf['broker_fee_pct']:g}%"
@@ -4794,7 +5247,41 @@ def make_handler(state: AppState):
                             raise ValueError("Токен слишком короткий")
                         cfg = pf.setdefault("tinvest", {})
                         cfg["token"] = token
-                        msg = "Токен сохранён локально. Теперь нажмите «Синхронизировать»"
+                        msg = "Токен сохранён локально"
+                        try:
+                            accounts = tinvest_accounts(pf, token)
+                            msg += f". Получено счетов: {len(accounts)} — отметьте нужные"
+                        except Exception as exc:
+                            msg += f". Список счетов пока недоступен: {str(exc)[:100]}"
+                    elif action == "tinvest_accounts":
+                        accounts = tinvest_accounts(pf)
+                        msg = f"Список обновлён: счетов {len(accounts)}"
+                    elif action == "tinvest_select":
+                        cfg = pf.setdefault("tinvest", {})
+                        known = {str(a.get("id")) for a in cfg.get("accounts") or []}
+                        selected = [str(a) for a in data.get("account_ids") or []]
+                        if not selected or any(a not in known for a in selected):
+                            raise ValueError("Выберите счета из полученного списка")
+                        cfg["selected_account_ids"] = list(dict.fromkeys(selected))
+                        cfg["sync_payments"] = bool(data.get("sync_payments", True))
+                        primary = next((a for a in selected if not _tinvest_account_meta(
+                            cfg, a).get("is_iis")), "")
+                        cfg["primary_account_id"] = primary
+                        msg = "Выбор счетов сохранён. Теперь можно синхронизировать"
+                    elif action == "tinvest_payments":
+                        cfg = pf.setdefault("tinvest", {})
+                        warnings = []
+                        for account_id in _selected_account_ids(cfg):
+                            try:
+                                _, warning = tinvest_payment_history(
+                                    pf, account_id, force=True)
+                                if warning:
+                                    warnings.append(warning)
+                            except Exception as exc:
+                                warnings.append(str(exc)[:120])
+                        msg = "Кэш выплат обновлён"
+                        if warnings:
+                            msg += ". " + " ".join(warnings)
                     elif action == "tinvest_sync":
                         result = tinvest_sync(pf)  # позиции/кэш/потоки из read-only API
                         msg = (f"Синхронизировано: позиций {result['positions']}, "
