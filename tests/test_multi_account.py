@@ -328,6 +328,34 @@ class DashboardSectionsTest(unittest.TestCase):
                          ["Первый ИИС", "Второй ИИС", "Ручной учёт ИИС"])
         self.assertNotEqual(groups[1]["rows"][0], groups[2]["rows"][0])
 
+    def test_iis_table_uses_quote_name_clean_fallback_and_separate_percentage(self):
+        row = {
+            "idx": 1, "zero": False, "value": 5000, "pnl_rub": -37,
+            "pnl_pct": -0.7, "cost_basis": 5000,
+            "q": {"kind": "bond", "secid": "SU26238RMFS4", "name": "ОФЗ 26238",
+                  "full_price": 1000, "nkd": 10, "ytm": 12.5},
+            "pos": {"query": "SU26238RMFS4", "note": "Минфин", "qty": 5,
+                    "account": "iis"},
+        }
+        group = {"key": "manual", "account_key": "iis", "label": "Ручной ИИС",
+                 "rows": [row], "cash": 0, "meta": {}}
+        pf = {"flows": [], "iis": {"type": 1, "opened": "2020-01-01"}, "tinvest": {}}
+        old_db = invest.DB_FILE
+        try:
+            with tempfile.TemporaryDirectory() as tmp:
+                invest.DB_FILE = Path(tmp) / "fixture.db"
+                html = invest.build_iis_account_panel(
+                    group, pf, datetime.date(2026, 12, 27), {}, {}, [], 365)
+        finally:
+            invest.DB_FILE = old_db
+        self.assertIn("<strong>ОФЗ 26238</strong>", html)
+        self.assertIn("SU26238RMFS4 · облигация", html)
+        self.assertNotIn("МинфинSU26238RMFS4", html)
+        self.assertIn("<strong>4 950 ₽</strong><span>НКД: 50 ₽</span>", html)
+        self.assertIn('<strong>−37 ₽</strong><span>−0,7%</span>', html)
+        self.assertIn("<tfoot>", html)
+        self.assertNotIn('<th class="num">НКД</th>', html)
+
     def test_navigation_and_all_legacy_blocks_render(self):
         old_db = invest.DB_FILE
         try:
@@ -359,6 +387,12 @@ class DashboardSectionsTest(unittest.TestCase):
             self.assertIn(block, html)
         self.assertIn("localStorage.setItem('invest_section'", html)
         self.assertIn("showSection(activeSection, false, false)", html)
+        self.assertIn('<aside class="sidebar" id="sidebar"', html)
+        self.assertIn('class="nav-link"', html)
+        self.assertIn('class="svg-defs"', html)
+        self.assertIn("document.body.classList.add('menu-open')", html)
+        self.assertIn("--surface-raised: #1b222c", html)
+        self.assertNotIn('class="section-nav"', html)
         self.assertNotIn("https://cdn", html)
         self.assertNotIn("<script src=", html)
 
