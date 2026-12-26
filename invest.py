@@ -3736,12 +3736,16 @@ _DIVIDENDS_CACHE = {}      # (FIGI, from, to) -> (datetime, события)
 TINVEST_OP_LABELS = {
     "OPERATION_TYPE_BUY": "Покупка", "OPERATION_TYPE_SELL": "Продажа",
     "OPERATION_TYPE_COUPON": "Купон", "OPERATION_TYPE_DIVIDEND": "Дивиденды",
-    "OPERATION_TYPE_BROKER_FEE": "Комиссия", "OPERATION_TYPE_SERVICE_FEE": "Комиссия",
+    "OPERATION_TYPE_BROKER_FEE": "Комиссия брокера",
+    "OPERATION_TYPE_SERVICE_FEE": "Комиссия сервиса",
     "OPERATION_TYPE_INPUT": "Пополнение", "OPERATION_TYPE_OUTPUT": "Вывод",
-    "OPERATION_TYPE_TAX": "Налог", "OPERATION_TYPE_DIV_TAX": "Налог на дивиденды",
-    "OPERATION_TYPE_DIVIDEND_TAX": "Налог на дивиденды",
+    "OPERATION_TYPE_TAX": "Налог", "OPERATION_TYPE_DIV_TAX": "Налог с дивидендов",
+    "OPERATION_TYPE_DIVIDEND_TAX": "Налог с дивидендов",
     "OPERATION_TYPE_ACCRUING": "Начисление", "OPERATION_TYPE_OVERNIGHT": "Овернайт",
 }
+TINVEST_OPERATIONS_METHOD = (
+    "tinkoff.public.invest.api.contract.v1.OperationsService/GetOperationsByCursor")
+TINVEST_OPERATIONS_MAX_PAGES = 100
 
 
 _TINVEST_SSL_HELP = (
@@ -3784,6 +3788,77 @@ def _money(value):
     if not value:
         return 0.0
     return float(value.get("units", 0)) + float(value.get("nano", 0)) / 1e9
+
+
+def _tinvest_operation_label(otype):
+    if otype in TINVEST_OP_LABELS:
+        return TINVEST_OP_LABELS[otype]
+    readable = str(otype or "").replace("OPERATION_TYPE_", "").replace("_", " ").strip()
+    return readable.capitalize() if readable else "Операция"
+
+
+def _tinvest_operation_executed(op):
+    state = op.get("state")
+    if isinstance(state, str):
+        return state.strip().upper() in ("1", "OPERATION_STATE_EXECUTED")
+    return state == 1
+
+
+def _tinvest_operations_by_cursor(account_id, token, from_dt, to_dt,
+                                  max_pages=TINVEST_OPERATIONS_MAX_PAGES):
+    operations = []
+    cursor = ""
+    seen_cursors = {cursor}
+    warning = None
+    for _ in range(max_pages):
+        payload = {"accountId": account_id, "from": from_dt, "to": to_dt,
+                   "limit": 1000, "state": "OPERATION_STATE_EXECUTED"}
+        if cursor:
+            payload["cursor"] = cursor
+        data = _tinvest_request(TINVEST_OPERATIONS_METHOD, payload, token)
+        operations.extend(op for op in data.get("items") or []
+                          if _tinvest_operation_executed(op))
+        next_cursor = str(data.get("nextCursor") or "").strip()
+        if not next_cursor:
+            break
+        if next_cursor in seen_cursors:
+            warning = ("История операций неполная: брокер повторил cursor. "
+                       "Повторите запрос позже или сократите период.")
+            print(f"[!] Т-Инвестиции: {warning}")
+            break
+        seen_cursors.add(next_cursor)
+        cursor = next_cursor
+    else:
+        warning = (f"История операций неполная: получено {max_pages} страниц, "
+                   "но брокер вернул ещё nextCursor. Повторите запрос позже "
+                   "или сократите период.")
+        print(f"[!] Т-Инвестиции: {warning}")
+    return operations, warning
+
+
+def _tinvest_flow_key(flow):
+    date = str(flow.get("date") or "")[:10]
+    if not date:
+        return None
+    try:
+        return date, round(float(flow.get("amount") or 0), 2)
+    except (TypeError, ValueError):
+        return None
+
+
+def _dedupe_tinvest_flows(flows):
+    unique = []
+    seen = set()
+    removed = 0
+    for flow in flows:
+        key = _tinvest_flow_key(flow) if flow.get("source") == "tinvest" else None
+        if key is not None and key in seen:
+            removed += 1
+            continue
+        unique.append(flow)
+        if key is not None:
+            seen.add(key)
+    return unique, removed
 
 
 def tinvest_instrument(uid, token):
@@ -3899,48 +3974,60 @@ def tinvest_sync(pf, token=None):
 
     # вводы/выводы за 400 дней -> денежные потоки для сравнения с IMOEX
     now = datetime.datetime.now(datetime.timezone.utc)
-    ops = _tinvest_request(
-        "tinkoff.public.invest.api.contract.v1.OperationsService/GetOperations",
-        {"accountId": account_id,
-         "from": (now - datetime.timedelta(days=400)).isoformat(),
-         "to": now.isoformat()}, token)
+    operations, operations_warning = _tinvest_operations_by_cursor(
+        account_id, token, (now - datetime.timedelta(days=400)).isoformat(),
+        now.isoformat())
+    pf["flows"], flows_duplicates_removed = _dedupe_tinvest_flows(pf.get("flows", []))
     flows_added = 0
-    existing_ids = {f.get("id") for f in pf.get("flows", []) if f.get("id")}
-    for op in ops.get("operations", []):
+    existing_ids = {f.get("id") for f in pf["flows"]
+                    if f.get("source") == "tinvest" and f.get("id")}
+    existing_keys = {_tinvest_flow_key(f) for f in pf["flows"]
+                     if f.get("source") == "tinvest"}
+    for op in operations:
         otype = op.get("operationType", "")
         if otype not in ("OPERATION_TYPE_INPUT", "OPERATION_TYPE_OUTPUT"):
-            continue
-        if op.get("id") in existing_ids:
             continue
         amount = _money(op.get("payment"))
         if otype == "OPERATION_TYPE_OUTPUT":
             amount = -abs(amount)
-        pf.setdefault("flows", []).append({
+        else:
+            amount = abs(amount)
+        flow = {
             "date": op.get("date", "")[:10], "amount": round(amount, 2),
-            "note": "Т-Инвестиции: " + TINVEST_OP_LABELS.get(otype, otype),
-            "source": "tinvest", "id": op.get("id")})
+            "note": "Т-Инвестиции: " + _tinvest_operation_label(otype),
+            "source": "tinvest", "id": op.get("id")}
+        op_id = op.get("id")
+        key = _tinvest_flow_key(flow)
+        if ((op_id and op_id in existing_ids)
+                or (key is not None and key in existing_keys)):
+            continue
+        pf["flows"].append(flow)
+        if op_id:
+            existing_ids.add(op_id)
+        if key is not None:
+            existing_keys.add(key)
         flows_added += 1
     pf["flows"].sort(key=lambda x: x.get("date", ""))
     cfg["last_sync"] = datetime.datetime.now().isoformat(timespec="seconds")
     pf["tinvest"] = cfg
     return {"positions": len(synced), "cash": cash_rub, "flows_added": flows_added,
-            "duplicates_removed": removed_duplicates, "account_id": account_id}
+            "duplicates_removed": removed_duplicates,
+            "flows_duplicates_removed": flows_duplicates_removed,
+            "operations_warning": operations_warning, "account_id": account_id}
 
 
 def tinvest_operations(pf, days=90):
-    """Операции брокерского счёта за days дней (для вкладки «Сделки»)."""
+    """Операции брокерского счёта за days дней (для вкладки «Операции»)."""
     cfg = pf.get("tinvest") or {}
     token = cfg.get("token") or os.environ.get("TINVEST_TOKEN")
     if not token or not cfg.get("account_id"):
         return [], "Нет токена/счёта: сначала выполните синхронизацию."
     now = datetime.datetime.now(datetime.timezone.utc)
-    ops = _tinvest_request(
-        "tinkoff.public.invest.api.contract.v1.OperationsService/GetOperations",
-        {"accountId": cfg["account_id"],
-         "from": (now - datetime.timedelta(days=days)).isoformat(),
-         "to": now.isoformat()}, token)
+    operations, warning = _tinvest_operations_by_cursor(
+        cfg["account_id"], token, (now - datetime.timedelta(days=days)).isoformat(),
+        now.isoformat())
     out = []
-    for op in ops.get("operations", []):
+    for op in operations:
         otype = op.get("operationType", "")
         name = ""
         if op.get("instrumentUid"):
@@ -3948,12 +4035,17 @@ def tinvest_operations(pf, days=90):
                 name = tinvest_instrument(op["instrumentUid"], token)["name"]
             except Exception:
                 name = ""
+        amount = _money(op.get("payment"))
+        if otype == "OPERATION_TYPE_BUY":
+            amount = -abs(amount)
+        elif otype == "OPERATION_TYPE_SELL":
+            amount = abs(amount)
         out.append({
             "date": op.get("date", "")[:10], "type": otype,
-            "label": TINVEST_OP_LABELS.get(otype, otype.replace("OPERATION_TYPE_", "")),
+            "label": _tinvest_operation_label(otype),
             "name": name, "qty": float(op.get("quantity") or 0),
-            "amount": _money(op.get("payment")), "source": "tinvest"})
-    return out, None
+            "amount": amount, "source": "tinvest"})
+    return out, warning
 
 
 def _api_date(value):
@@ -4319,11 +4411,20 @@ def build_deals_card(operations, manual_deals, ops_error=None, days=90):
     items = list(operations or []) + manual_period
     items.sort(key=lambda x: x.get("date", ""), reverse=True)
 
+    def signed_amount(op):
+        amount = float(op.get("amount") or 0)
+        label = str(op.get("label") or "")
+        if label == "Покупка":
+            return -abs(amount)
+        if label == "Продажа":
+            return abs(amount)
+        return amount
+
     # Потрачено = все расходные операции, кроме вывода денег со счёта:
     # вывод — это перевод себе, а не покупка/издержка.
     spent = purchases = fees_taxes = 0.0
     for op in items:
-        amount = float(op.get("amount") or 0)
+        amount = signed_amount(op)
         if amount >= 0:
             continue
         label = str(op.get("label") or "")
@@ -4333,7 +4434,8 @@ def build_deals_card(operations, manual_deals, ops_error=None, days=90):
         spent += outlay
         if label == "Покупка":
             purchases += outlay
-        elif label in ("Комиссия", "Налог", "Налог на дивиденды"):
+        elif label in ("Комиссия", "Комиссия брокера", "Комиссия сервиса",
+                       "Налог", "Налог на дивиденды", "Налог с дивидендов"):
             fees_taxes += outlay
     other_spent = max(0.0, spent - purchases - fees_taxes)
     details = f"покупки {fmt(purchases)} ₽ + комиссии/налоги {fmt(fees_taxes)} ₽"
@@ -4347,7 +4449,7 @@ def build_deals_card(operations, manual_deals, ops_error=None, days=90):
 
     body = ""
     for op in items[:100]:
-        amount = float(op.get("amount") or 0)
+        amount = signed_amount(op)
         cls = "up" if amount >= 0 else "down"
         sign = "+" if amount >= 0 else ""
         qty = f'{float(op.get("qty") or 0):g} шт' if op.get("qty") else "—"
@@ -4364,13 +4466,16 @@ def build_deals_card(operations, manual_deals, ops_error=None, days=90):
     opts = "".join(f'<option value="{d}"{" selected" if d == days else ""}>{d} дней</option>'
                    for d in (30, 90, 365))
     return (
-        '<div class="card"><h2>Сделки и операции</h2>' + err_html +
+        '<div class="card"><h2>Операции</h2>' + err_html +
         '<div class="inline-form server-only">'
         f'<select id="opsDays">{opts}</select>'
         '<button onclick="loadOps()">Показать</button></div>'
         '<table><tr><th>Дата</th><th>Тип</th><th>Бумага</th>'
         '<th class="num">Кол-во</th><th class="num">Сумма</th></tr>'
         + body + summary + '</table>'
+        '<div class="muted" style="margin-top:8px">Показаны только исполненные операции. '
+        'Отменённые и неисполненные заявки, а также временная блокировка средств под них '
+        'здесь не отображаются — это не пополнения.</div>'
         '<form class="inline-form server-only" onsubmit="addDeal(event)">'
         f'<input id="dealDate" type="text" value="{date_ru(datetime.date.today())}" required '
         'placeholder="ДД-ММ-ГГГГ" pattern="[0-9]{2}-[0-9]{2}-[0-9]{4}" '
@@ -4691,6 +4796,11 @@ def make_handler(state: AppState):
                         msg = (f"Синхронизировано: позиций {result['positions']}, "
                                f"кэш {fmt(result['cash'])} ₽, "
                                f"новых потоков {result['flows_added']}")
+                        if result["flows_duplicates_removed"]:
+                            msg += (f", убрано дублей потоков "
+                                    f"{result['flows_duplicates_removed']}")
+                        if result["operations_warning"]:
+                            msg += ". " + result["operations_warning"]
                     elif action == "tinvest_ops":
                         days = int(data.get("days", 90))
                         if days not in (30, 90, 365):
