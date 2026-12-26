@@ -3790,6 +3790,10 @@ def _money(value):
     return float(value.get("units", 0)) + float(value.get("nano", 0)) / 1e9
 
 
+def _tinvest_operation_type(op):
+    return str(op.get("type") or op.get("operationType") or "")
+
+
 def _tinvest_operation_label(otype):
     if otype in TINVEST_OP_LABELS:
         return TINVEST_OP_LABELS[otype]
@@ -3984,7 +3988,7 @@ def tinvest_sync(pf, token=None):
     existing_keys = {_tinvest_flow_key(f) for f in pf["flows"]
                      if f.get("source") == "tinvest"}
     for op in operations:
-        otype = op.get("operationType", "")
+        otype = _tinvest_operation_type(op)
         if otype not in ("OPERATION_TYPE_INPUT", "OPERATION_TYPE_OUTPUT"):
             continue
         amount = _money(op.get("payment"))
@@ -4028,7 +4032,7 @@ def tinvest_operations(pf, days=90):
         now.isoformat())
     out = []
     for op in operations:
-        otype = op.get("operationType", "")
+        otype = _tinvest_operation_type(op)
         name = ""
         if op.get("instrumentUid"):
             try:

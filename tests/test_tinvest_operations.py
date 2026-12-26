@@ -19,16 +19,20 @@ def money(units, nano=0):
     return {"units": str(units), "nano": nano}
 
 
-def operation(op_id, op_type, amount, state=EXECUTED, date="2026-12-20T12:00:00Z", uid=""):
-    return {
+def operation(op_id, op_type, amount, state=EXECUTED, date="2026-12-20T12:00:00Z",
+              uid="", legacy=False):
+    item = {
         "id": op_id,
-        "operationType": op_type,
+        "type": op_type,
         "state": state,
         "date": date,
         "payment": money(amount),
         "quantity": 1 if uid else 0,
         "instrumentUid": uid,
     }
+    if legacy:
+        item["operationType"] = item.pop("type")
+    return item
 
 
 class FakeTinvest:
@@ -77,7 +81,8 @@ def operation_pages(input_id="input-new", output_id="output-new"):
                 operation(output_id, "OPERATION_TYPE_OUTPUT", -1000),
                 operation("unknown-state", "OPERATION_TYPE_INPUT", 50,
                           state=UNSPECIFIED),
-                operation("unknown-type", "OPERATION_TYPE_MARGIN_CALL", -10),
+                operation("unknown-type", "OPERATION_TYPE_MARGIN_CALL", -10,
+                          legacy=True),
                 operation("sell", "OPERATION_TYPE_SELL", -500, uid="share-2"),
             ],
             "nextCursor": "",
@@ -127,6 +132,10 @@ class TinvestOperationsTest(unittest.TestCase):
                          "Налог с дивидендов")
         self.assertEqual(by_type["OPERATION_TYPE_MARGIN_CALL"][0]["label"],
                          "Margin call")
+        html = invest.build_deals_card(operations, [])
+        self.assertIn("покупки 2 018 ₽", html)
+        self.assertIn("комиссии/налоги 49 ₽", html)
+        self.assertIn("прочие расходы 10 ₽", html)
         self.assertEqual(instrument.call_count, 2)
         called_uids = {call.args[0] for call in instrument.call_args_list}
         self.assertEqual(called_uids, {"share-1", "share-2"})
