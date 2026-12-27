@@ -10,7 +10,7 @@
   * ключевая ставка ЦБ РФ — безрисковый ориентир доходности;
   * свечи MOEX: доходность позиций 3/6/12 мес, просадка, волатильность;
   * Т-Инвестиции (read-only токен): синхронизация позиций/кэша, журнал
-    сделок, вводы/выводы автоматически в потоки для IMOEX;
+    сделок, вводы/выводы автоматически в потоки для IMOEX и XIRR;
   * скоринг эмитентов по годовой отчётности ГИР БО ФНС (не для банков);
   * generic — общий план по риск-профилю без навязанных бумаг;
   * personal — пример стратегии с лестницей и SBER/MOEX/X5;
@@ -138,7 +138,7 @@ PORTFOLIO_TEMPLATE = {
                "account: broker или iis; cash_rub — свободные рубли; "
                "iis.type: 0 — нет/не указан, 1/2/3 — тип ИИС; "
                "plan_mode: generic — общий план, personal — пример лестницы; "
-               "flows — пополнения (+) и выводы (−) для сравнения с IMOEX; "
+               "flows — пополнения (+) и выводы (−) для сравнения с IMOEX и XIRR; "
                "sectors — ручное переопределение сектора бумаги; "
                "schedule — автоснимки (off/daily/weekly/monthly) и "
                "автообновление цен (0/12/24 ч) при запущенном сервере.",
@@ -1918,6 +1918,330 @@ def modified_dietz_for_history(history, flows, days=365, today=None):
 
 
 # ---------------------------------------------------------------------------
+# XIRR: денежные потоки инвестора и выбор стартового снимка
+# ---------------------------------------------------------------------------
+def _xirr_date(value):
+    if isinstance(value, datetime.datetime):
+        return value.date()
+    if isinstance(value, datetime.date):
+        return value
+    text = str(value or "").strip()
+    if len(text) > 10:
+        return datetime.datetime.fromisoformat(text.replace("Z", "+00:00")).date()
+    return datetime.date.fromisoformat(text)
+
+
+def _xirr_npv(flows, rate):
+    """NPV с конечным насыщением: даже экстремальные входы не дают NaN/inf."""
+    total = 0.0
+    limit = 1e300
+    for days, cf in flows:
+        try:
+            term = cf * math.pow(1.0 + rate, -(days / 365.0))
+        except (OverflowError, ValueError, ZeroDivisionError):
+            return math.copysign(limit, cf)
+        if not math.isfinite(term):
+            return math.copysign(limit, cf)
+        total += term
+        if not math.isfinite(total) or abs(total) > limit:
+            return math.copysign(limit, total)
+    return total if math.isfinite(total) else 0.0
+
+
+def compute_xirr(flows, start_value, start_date, end_value, end_date):
+    """Годовая XIRR по потокам инвестора, только стандартная библиотека.
+
+    ``flows`` — список ``{"date": date | "YYYY-MM-DD", "cf": float}``:
+    ``cf < 0`` — вложение/пополнение из кармана, ``cf > 0`` — изъятие/вывод
+    инвестору. Функция сама добавляет ``-start_value`` на ``start_date`` и
+    ``+end_value`` на ``end_date``. Внешние потоки должны быть строго после
+    даты стартового снимка и не позже конечной даты, чтобы не задвоить взнос,
+    уже учтённый в стоимости снимка. При ошибке возвращается только
+    ``{"ok": False, "reason": "..."}``; при успехе ``flows_used`` содержит
+    стартовый, внешние и финальный потоки в хронологическом порядке.
+    """
+    try:
+        start_day = _xirr_date(start_date)
+        end_day = _xirr_date(end_date)
+        start = float(start_value)
+        end = float(end_value)
+        if not math.isfinite(start) or not math.isfinite(end):
+            return {"ok": False, "reason": "Стоимость портфеля должна быть конечным числом."}
+        if start_day >= end_day:
+            return {"ok": False, "reason": "Дата начала должна быть раньше конечной даты."}
+        if start < 0:
+            return {"ok": False, "reason": "Стартовая стоимость не может быть отрицательной."}
+        if end < 0:
+            return {"ok": False, "reason": "Итоговая стоимость не может быть отрицательной."}
+
+        external = []
+        for flow in flows or []:
+            try:
+                day = _xirr_date(flow.get("date"))
+                cf = float(flow.get("cf"))
+            except (TypeError, ValueError, AttributeError):
+                return {"ok": False, "reason": "Проверьте даты и суммы денежных потоков."}
+            if not math.isfinite(cf):
+                return {"ok": False, "reason": "Суммы денежных потоков должны быть конечными."}
+            if day <= start_day or day > end_day:
+                return {"ok": False, "reason": (
+                    "Денежный поток выходит за границы периода. Поток на дату "
+                    "стартового снимка включать не нужно.")}
+            if cf:
+                external.append((day, cf))
+        external.sort(key=lambda item: item[0])
+        all_flows = [(start_day, -start)] + external + [(end_day, end)]
+        if not any(cf < 0 for _, cf in all_flows) or not any(cf > 0 for _, cf in all_flows):
+            return {"ok": False, "reason": (
+                "Для расчёта нужны и вложения, и итоговая стоимость или вывод: "
+                "сейчас все денежные потоки имеют один знак.")}
+
+        dated = [((day - start_day).days, cf) for day, cf in all_flows]
+        lo, hi = -0.9999, 10.0
+        npv_lo, npv_hi = _xirr_npv(dated, lo), _xirr_npv(dated, hi)
+        if npv_lo == 0:
+            rate = lo
+        elif npv_hi == 0:
+            rate = hi
+        else:
+            if (npv_lo > 0) == (npv_hi > 0):
+                hi = 100.0
+                npv_hi = _xirr_npv(dated, hi)
+            if npv_hi == 0:
+                rate = hi
+            elif (npv_lo > 0) == (npv_hi > 0):
+                return {"ok": False, "reason": (
+                    "Не удалось найти ставку в разумном диапазоне. Проверьте знаки "
+                    "и суммы пополнений, выводов и стоимости портфеля.")}
+            else:
+                rate = (lo + hi) / 2
+                for _ in range(120):
+                    mid = (lo + hi) / 2
+                    npv_mid = _xirr_npv(dated, mid)
+                    if npv_mid == 0:
+                        lo = hi = mid
+                        rate = mid
+                        continue
+                    if (npv_lo > 0) != (npv_mid > 0):
+                        hi, npv_hi = mid, npv_mid
+                    else:
+                        lo, npv_lo = mid, npv_mid
+                    rate = mid
+        if not math.isfinite(rate) or rate < -0.9999:
+            return {"ok": False, "reason": "Расчёт дал некорректную ставку. Проверьте входные данные."}
+        profit = end - start + sum(cf for _, cf in external)
+        if not math.isfinite(profit):
+            return {"ok": False, "reason": "Результат в рублях слишком велик для расчёта."}
+        return {
+            "ok": True, "rate": rate, "profit_rub": profit,
+            "start_date": start_day.isoformat(), "end_date": end_day.isoformat(),
+            "days": (end_day - start_day).days,
+            "flows_used": [{"date": day.isoformat(), "cf": cf} for day, cf in all_flows],
+            "npv": _xirr_npv(dated, rate),
+        }
+    except (TypeError, ValueError, OverflowError, AttributeError):
+        return {"ok": False, "reason": "Не удалось прочитать даты или суммы для расчёта XIRR."}
+
+
+def select_xirr_start(history, desired_date, all_time=False):
+    """Ближайший снимок: ±7 дней (при равенстве раньше), затем +30 дней."""
+    points = {}
+    for ts, value in history or []:
+        try:
+            dt = datetime.datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+            amount = float(value)
+            if math.isfinite(amount):
+                points[dt.date()] = (dt, amount)
+        except (TypeError, ValueError, OverflowError):
+            continue
+    dates = sorted(points)
+    if not dates:
+        return None
+    if all_time:
+        day = dates[0]
+        dt, value = points[day]
+        return {"date": day, "value": value, "ts": dt.isoformat(), "approximate": False}
+    desired = _xirr_date(desired_date)
+    near = [day for day in dates if abs((day - desired).days) <= 7]
+    if near:
+        day = min(near, key=lambda item: (abs((item - desired).days), item))
+    else:
+        later = [day for day in dates if 0 < (day - desired).days <= 30]
+        if not later:
+            return None
+        day = min(later)
+    dt, value = points[day]
+    return {"date": day, "value": value, "ts": dt.isoformat(),
+            "approximate": day != desired}
+
+
+def _xirr_flow_day(flow):
+    try:
+        return _xirr_date(flow.get("date"))
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _xirr_api_fallback_key(flow, legacy_account_id=None):
+    day = _xirr_flow_day(flow)
+    try:
+        amount = round(float(flow.get("amount")), 2)
+    except (TypeError, ValueError):
+        return None
+    if not day:
+        return None
+    otype = str(flow.get("operation_type") or "")
+    if not otype:
+        otype = "OPERATION_TYPE_OUTPUT" if amount < 0 else "OPERATION_TYPE_INPUT"
+    return (_flow_account_key(flow, legacy_account_id), day.isoformat(), amount, otype)
+
+
+def xirr_contour_operations(pf, contour="broker", account_key=None):
+    """Объединяет кэш API и старые потоки, не дублируя брокерские записи."""
+    cfg = (pf or {}).get("tinvest") or {}
+    legacy_id = cfg.get("account_id")
+    cached = cached_xirr_operations(pf)
+    cached = flows_for_contour(cached, contour, pf, account_key=account_key)
+    existing = flows_for_contour((pf or {}).get("flows") or [], contour, pf,
+                                 account_key=account_key)
+    external = [dict(flow) for flow in cached if flow.get("category") == "external"]
+    payments = [dict(flow) for flow in cached if flow.get("category") == "issuer_payment"]
+    seen_ids = {(str(flow.get("account_key") or ""), str(flow.get("id")))
+                for flow in external if flow.get("id")}
+    seen_keys = {_xirr_api_fallback_key(flow, legacy_id) for flow in external}
+    for original in existing:
+        if original.get("source") != "tinvest":
+            continue
+        flow = dict(original)
+        flow.setdefault("category", "external")
+        id_key = (str(flow.get("account_key") or ""), str(flow.get("id")))
+        key = _xirr_api_fallback_key(flow, legacy_id)
+        if (flow.get("id") and id_key in seen_ids) or (key is not None and key in seen_keys):
+            continue
+        external.append(flow)
+        if flow.get("id"):
+            seen_ids.add(id_key)
+        if key is not None:
+            seen_keys.add(key)
+    manual = [dict(flow) for flow in existing if flow.get("source") != "tinvest"]
+    external.sort(key=lambda flow: (str(flow.get("date") or ""), str(flow.get("id") or "")))
+    manual.sort(key=lambda flow: str(flow.get("date") or ""))
+    payments.sort(key=lambda flow: str(flow.get("date") or ""))
+    return {"external": external, "manual": manual, "payments": payments}
+
+
+def _xirr_period(period_key, desired, history, operations, end_value, today,
+                 include_payouts, all_time=False):
+    missing_reason = (
+        "Недостаточно истории снимков для этого периода. Сделайте снимок портфеля "
+        "в другой день — с накоплением истории расчёт заработает")
+    start = select_xirr_start(history, desired, all_time=all_time)
+    if not start:
+        return {"ok": False, "reason": missing_reason, "missing_history": True,
+                "period": period_key, "end_date": today.isoformat()}
+    start_day = start["date"]
+    included = []
+    rows = []
+    active_api_signatures = set()
+    for flow in operations["external"]:
+        day = _xirr_flow_day(flow)
+        try:
+            amount = float(flow.get("amount"))
+        except (TypeError, ValueError):
+            continue
+        if not day or not math.isfinite(amount) or not amount:
+            continue
+        is_payout = bool(flow.get("payout_to_card"))
+        if start_day < day <= today:
+            if is_payout and not include_payouts:
+                rows.append({"date": day.isoformat(), "cf": -amount, "included": False,
+                             "status": "payout_off", "kind": "Вывод выплат эмитента на карту",
+                             "source": "брокер API", "status_label": "не учтено: настройка выключена"})
+                continue
+            included.append(flow)
+            active_api_signatures.add((day.isoformat(), round(abs(amount), 2)))
+            rows.append({"date": day.isoformat(), "cf": -amount, "included": True,
+                         "status": "included",
+                         "kind": ("Вывод выплат эмитента на карту" if is_payout else
+                                  ("Пополнение" if amount > 0 else "Вывод")),
+                         "source": "брокер API", "status_label": "учтено"})
+        elif day == start_day:
+            rows.append({"date": day.isoformat(), "cf": -amount, "included": False,
+                         "status": "boundary", "kind": "Пополнение" if amount > 0 else "Вывод",
+                         "source": "брокер API",
+                         "status_label": "не учтено: уже входит в стартовый снимок"})
+    for flow in operations["manual"]:
+        day = _xirr_flow_day(flow)
+        try:
+            amount = float(flow.get("amount"))
+        except (TypeError, ValueError):
+            continue
+        if not day or not math.isfinite(amount) or not amount:
+            continue
+        kind = "Пополнение" if amount > 0 else "Вывод"
+        if start_day < day <= today:
+            duplicate = (day.isoformat(), round(abs(amount), 2)) in active_api_signatures
+            if not duplicate:
+                included.append(flow)
+            rows.append({"date": day.isoformat(), "cf": -amount, "included": not duplicate,
+                         "status": "duplicate" if duplicate else "included", "kind": kind,
+                         "source": "ручной",
+                         "status_label": ("учтён один раз (совпадает с брокерским)"
+                                          if duplicate else "учтено")})
+        elif day == start_day:
+            rows.append({"date": day.isoformat(), "cf": -amount, "included": False,
+                         "status": "boundary", "kind": kind, "source": "ручной",
+                         "status_label": "не учтено: уже входит в стартовый снимок"})
+    result = compute_xirr(
+        [{"date": _xirr_flow_day(flow), "cf": -float(flow["amount"])} for flow in included],
+        start["value"], start_day, end_value, today)
+    result.update({"period": period_key, "start_value": start["value"],
+                   "end_value": float(end_value), "desired_date": _xirr_date(desired).isoformat(),
+                   "approximate": start["approximate"], "all_time": all_time,
+                   "include_payouts": include_payouts})
+    if "days" not in result:
+        result["days"] = (today - start_day).days
+    result.setdefault("start_date", start_day.isoformat())
+    result.setdefault("end_date", today.isoformat())
+    rows.sort(key=lambda row: (row["date"], not row["included"], row["source"], row["kind"]))
+    table = [{"date": start_day.isoformat(), "cf": -start["value"], "included": True,
+              "status": "start", "kind": "Стартовая стоимость", "source": "снимок",
+              "status_label": "поток в начале"}]
+    table.extend(rows)
+    table.append({"date": today.isoformat(), "cf": float(end_value), "included": True,
+                  "status": "end", "kind": "Итоговая стоимость", "source": "текущий расчёт",
+                  "status_label": "последний поток"})
+    result["table_flows"] = table
+    result["excluded_payments"] = [
+        flow for flow in operations["payments"]
+        if (_xirr_flow_day(flow) is not None and start_day < _xirr_flow_day(flow) <= today)]
+    return result
+
+
+def calculate_xirr_periods(pf, history, end_value, today, contour="broker", account_key=None):
+    """Два заранее рассчитанных набора для трёх периодов, без запросов из JS."""
+    operations = xirr_contour_operations(pf, contour, account_key)
+    variants = {}
+    for include_payouts, variant in ((False, "without"), (True, "with")):
+        variants[variant] = {
+            "12m": _xirr_period("12m", today - datetime.timedelta(days=365), history,
+                                operations, end_value, today, include_payouts),
+            "ytd": _xirr_period("ytd", datetime.date(today.year, 1, 1), history,
+                                operations, end_value, today, include_payouts),
+            "all": _xirr_period("all", today - datetime.timedelta(days=365), history,
+                                operations, end_value, today, include_payouts, all_time=True),
+        }
+    warnings = []
+    cfg = (pf or {}).get("tinvest") or {}
+    if cfg.get("xirr_flow_warning"):
+        warnings.append(str(cfg["xirr_flow_warning"]))
+    for cache in (cfg.get("xirr_flow_cache") or {}).values():
+        if cache.get("warning"):
+            warnings.append(str(cache["warning"]))
+    return {"variants": variants, "warnings": list(dict.fromkeys(warnings))}
+
+
+# ---------------------------------------------------------------------------
 # HTML-дашборд
 # ---------------------------------------------------------------------------
 PALETTE = ["#5b8def", "#34d399", "#fbbf24", "#f472b6",
@@ -2072,6 +2396,25 @@ td span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px;
 .status-ok { display: inline-flex; align-items: center; gap: 5px; color: var(--green); font-size: 10px; white-space: nowrap; }
 .status-ok::before { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--green); }
 .info-box { padding: 12px; border: 1px solid #263d5a; border-radius: 9px; background: #121e2d; color: #93a9c2; font-size: 11px; line-height: 1.6; }
+.xirr-card { margin-top: 20px; min-width: 0; }
+.xirr-card.xirr-iis { border-color: #493d28; background: linear-gradient(140deg, #1b1b1a, var(--surface) 45%); }
+.xirr-card.xirr-iis .section-kicker { color: var(--amber); }
+.xirr-tabs { margin-bottom: 13px; }
+.xirr-payout-option { display: flex; align-items: flex-start; gap: 9px; max-width: 760px; margin: 4px 0 18px; color: var(--text-soft); font-size: 12px; line-height: 1.5; cursor: pointer; }
+.xirr-payout-option input { flex: none; margin-top: 2px; accent-color: var(--blue); }
+.xirr-period-content { min-width: 0; }
+.xirr-rate { font-size: 30px; line-height: 1.25; font-weight: 720; letter-spacing: -.03em; font-variant-numeric: tabular-nums; }
+.xirr-rate > span { color: var(--muted); font-size: 14px; font-weight: 500; letter-spacing: 0; }
+.xirr-result { margin-top: 9px; color: var(--text-soft); font-size: 14px; line-height: 1.55; }
+.xirr-snapshot-note { margin-top: 5px; color: var(--muted); font-size: 11px; }
+.xirr-help { max-width: 90ch; margin-top: 14px; color: var(--muted); font-size: 12px; line-height: 1.65; }
+.xirr-unavailable { margin-top: 14px; }
+.xirr-flow-table { min-width: 680px; }
+.xirr-flow-excluded { opacity: .48; }
+.xirr-flow-excluded .num { color: var(--muted) !important; }
+.xirr-anchor { margin-top: 10px; color: var(--text-soft); font-size: 12px; line-height: 1.55; }
+.xirr-dietz-value { margin-top: 12px; color: var(--text-soft); font-size: 20px; font-weight: 650; }
+.xirr-card code { color: #b9d4ff; overflow-wrap: anywhere; }
 
 /* Обзор */
 .hero-card { min-height: 220px; display: grid; grid-template-columns: minmax(270px, .9fr) minmax(340px, 1.4fr); align-items: center; gap: 20px; padding: 28px 30px; overflow: hidden; border: 1px solid #273648; border-radius: 16px; background: radial-gradient(circle at 92% 0%, #1c325052, transparent 46%), linear-gradient(120deg, #151e29, #141a23); }
@@ -3370,6 +3713,50 @@ function selectIISGroup(key, store=true) {
   if (store) localStorage.setItem('invest_iis_group', valid);
 }
 
+function applyXirrCard(card, period, includePayouts) {
+  const variant = includePayouts ? 'with' : 'without';
+  let keepDetailsOpen = false;
+  const current = card.querySelector('[data-xirr-panel]:not([hidden])');
+  if (current) {
+    const details = current.querySelector('[data-xirr-details]');
+    keepDetailsOpen = Boolean(details && details.open);
+  }
+  card.querySelectorAll('[data-xirr-panel]').forEach(panel => {
+    const selected = panel.dataset.period === period && panel.dataset.payouts === variant;
+    panel.hidden = !selected;
+    if (selected && keepDetailsOpen) {
+      const details = panel.querySelector('[data-xirr-details]');
+      if (details) details.open = true;
+    }
+  });
+  card.querySelectorAll('[data-xirr-period]').forEach(button => {
+    const active = button.dataset.xirrPeriod === period;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  card.querySelectorAll('[data-xirr-payout-toggle]').forEach(input => { input.checked = includePayouts; });
+}
+
+function setXirrPeriod(period) {
+  const valid = ['12m', 'ytd', 'all'].includes(period) ? period : '12m';
+  localStorage.setItem('invest_xirr_period', valid);
+  const includePayouts = localStorage.getItem('invest_xirr_include_payouts') === '1';
+  document.querySelectorAll('[data-xirr-card]').forEach(card => applyXirrCard(card, valid, includePayouts));
+}
+
+function setXirrPayouts(checked) {
+  const includePayouts = Boolean(checked);
+  localStorage.setItem('invest_xirr_include_payouts', includePayouts ? '1' : '0');
+  const period = localStorage.getItem('invest_xirr_period') || '12m';
+  document.querySelectorAll('[data-xirr-card]').forEach(card => applyXirrCard(card, period, includePayouts));
+}
+
+function initXirrCards() {
+  const period = localStorage.getItem('invest_xirr_period') || '12m';
+  const includePayouts = localStorage.getItem('invest_xirr_include_payouts') === '1';
+  document.querySelectorAll('[data-xirr-card]').forEach(card => applyXirrCard(card, period, includePayouts));
+}
+
 function selectPlanMode(mode, store=true) {
   const valid = mode === 'rebalance' ? 'rebalance' : 'classic';
   document.querySelectorAll('[data-plan-panel]').forEach(panel => {
@@ -3512,6 +3899,7 @@ async function syncDom() {
     showSection(activeSection, false, false);
     selectPlanMode(localStorage.getItem('invest_plan_mode') || 'classic', false);
     selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
+    initXirrCards();
     const sel = document.getElementById('autoSelect');
     if (sel) sel.value = localStorage.getItem('invest_autorefresh') || '0';
   }
@@ -3926,6 +4314,7 @@ window.addEventListener('DOMContentLoaded', () => {
   showSection(initialSection, true, false);
   selectPlanMode(localStorage.getItem('invest_plan_mode') || 'classic', false);
   selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
+  initXirrCards();
   const sel = document.getElementById('autoSelect');
   if (isServer) {
     document.querySelectorAll('.offline-only').forEach(el => el.style.display = 'none');
@@ -4981,6 +5370,153 @@ def signed_ru(value, digits=0):
     return f"{sign}{number}"
 
 
+def xirr_date_ru(value):
+    try:
+        return _xirr_date(value).strftime("%d.%m.%Y")
+    except (TypeError, ValueError, AttributeError):
+        return "—"
+
+
+def _xirr_dietz_details(dietz):
+    if not dietz:
+        return ""
+    if dietz.get("ok"):
+        value = f'{signed_ru(dietz["portfolio_total"], 2)}%'
+        period = dietz.get("period_days", dietz.get("days", 0))
+        note = f"Доходность за доступный период: {period} дн."
+    else:
+        value = "—"
+        note = dietz.get("reason", "Недостаточно снимков")
+    return (
+        '<details class="details-block xirr-dietz"><summary>Расчёт методом Modified Dietz</summary>'
+        f'<div class="xirr-dietz-value">{html_mod.escape(value)}</div>'
+        f'<p>{html_mod.escape(str(note))} Modified Dietz сравнивает снимки и взвешивает потоки '
+        'по времени; XIRR подбирает одну годовую ставку, которая обнуляет NPV всех потоков. '
+        'Это разные методы, поэтому их значения могут отличаться.</p></details>')
+
+
+def _xirr_flow_details(period):
+    rows = []
+    for flow in period.get("table_flows") or []:
+        included = bool(flow.get("included"))
+        cf = float(flow.get("cf") or 0)
+        attrs = ""
+        if included:
+            attrs = (f' data-xirr-flow="included" data-date="{flow["date"]}" '
+                     f'data-cf="{cf:.17g}"')
+        else:
+            attrs = ' data-xirr-excluded="true"'
+        explanation = " · ".join(str(part) for part in (
+            flow.get("kind"), flow.get("source"), flow.get("status_label")) if part)
+        cls = "positive" if cf >= 0 else "negative"
+        rows.append(
+            f'<tr class="{"xirr-flow-included" if included else "xirr-flow-excluded"}"{attrs}>'
+            f'<td>{xirr_date_ru(flow["date"])}</td>'
+            f'<td class="num {cls}">{signed_ru(cf, 2)} ₽</td>'
+            f'<td>{html_mod.escape(explanation)}</td></tr>')
+    table = (
+        '<p>Суммы даны со знаком для денег из вашего кармана: пополнение = минус, вывод = плюс. '
+        'Именно эти числа подставляются в формулу.</p>'
+        f'<p>В расчёт включены потоки строго после {xirr_date_ru(period["start_date"])} и не позднее '
+        f'{xirr_date_ru(period["end_date"])}. Поток в день стартового снимка не добавляется повторно.</p>'
+        '<div class="table-scroll"><table class="xirr-flow-table"><thead><tr><th>Дата</th>'
+        '<th class="num">Поток в Excel</th><th>Пояснение</th></tr></thead><tbody>'
+        + "".join(rows) + '</tbody></table></div>'
+        f'<div class="xirr-anchor">Стартовая стоимость на {xirr_date_ru(period["start_date"])}: '
+        f'{signed_ru(period["start_value"], 2)} ₽ (поток в начале: '
+        f'{signed_ru(-period["start_value"], 2)} ₽)</div>'
+        f'<div class="xirr-anchor">Итоговая стоимость на {xirr_date_ru(period["end_date"])}: '
+        f'{signed_ru(period["end_value"], 2)} ₽ (последний поток: '
+        f'{signed_ru(period["end_value"], 2)} ₽)</div>'
+        '<p>Проверка в Excel: введите в столбец A эти суммы со знаками (начиная со стартовой '
+        'и заканчивая итоговой), в столбец B — даты в формате даты Excel, и примените функцию '
+        '<code>=ЧИСТВНДОХ(A:A;B:B)</code> — получите ту же ставку. Приглушённые строки со '
+        'статусом «не учтено» в формулу не входят.</p>')
+    payments = period.get("excluded_payments") or []
+    if payments:
+        payment_rows = "".join(
+            f'<tr><td>{xirr_date_ru(item.get("date"))}</td>'
+            f'<td>{html_mod.escape(str(item.get("note") or "Выплата эмитента"))}</td>'
+            f'<td class="num">+{fmt(float(item.get("amount") or 0))} ₽</td></tr>'
+            for item in payments)
+        table += (
+            '<details class="details-block"><summary>Операции выплат эмитента за период '
+            '(в расчёт не включены)</summary><p>Обычные купоны и дивиденды не доказывают вывод '
+            'на карту. Если они остались на счёте, добавлять их к потокам было бы двойным счётом.</p>'
+            '<div class="table-scroll"><table><thead><tr><th>Дата</th><th>Операция</th>'
+            f'<th class="num">Сумма</th></tr></thead><tbody>{payment_rows}</tbody></table></div></details>')
+    return ('<details class="details-block" data-xirr-details><summary>Из чего посчитана доходность '
+            f'(потоки для проверки)</summary>{table}</details>')
+
+
+def build_xirr_card(card_id, data, dietz=None, contour="broker"):
+    """Карточка с готовым HTML всех режимов: переключатели не вызывают fetch."""
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "-", card_id)
+    labels = {"12m": "За 12 мес", "ytd": "С начала года", "all": "За всё время"}
+    buttons = "".join(
+        f'<button type="button" data-xirr-period="{key}" aria-pressed="{str(key == "12m").lower()}" '
+        f'class="{"active" if key == "12m" else ""}" onclick="setXirrPeriod(\'{key}\')">{label}</button>'
+        for key, label in labels.items())
+    panels = []
+    for variant in ("without", "with"):
+        for key in ("12m", "ytd", "all"):
+            period = data["variants"][variant][key]
+            selected = variant == "without" and key == "12m"
+            content = []
+            if period.get("ok"):
+                rate = period["rate"] * 100
+                cls = "positive" if rate >= 0 else "negative"
+                all_time = ' · с первого сохранённого снимка' if period.get("all_time") else ""
+                content.append(
+                    f'<div class="xirr-rate {cls}" data-xirr-rate="{period["rate"]:.17g}">'
+                    f'{signed_ru(rate, 1)}% <span>годовых (XIRR)</span></div>'
+                    f'<div class="xirr-result">Результат за период: '
+                    f'{signed_ru(period["profit_rub"])} ₽ (с учётом пополнений) · '
+                    f'с {xirr_date_ru(period["start_date"])} по {xirr_date_ru(period["end_date"])} '
+                    f'({period["days"]} дней){all_time}</div>')
+                if period.get("approximate"):
+                    content.append(f'<div class="xirr-snapshot-note">Стартовый снимок от '
+                                   f'{xirr_date_ru(period["start_date"])}</div>')
+                if period["days"] < 90:
+                    content.append('<div class="warn">Период короче 3 месяцев: при пересчёте в годовой '
+                                   'процент цифра сильно колеблется — ориентируйтесь в первую очередь '
+                                   'на результат в рублях</div>')
+                content.append(_xirr_flow_details(period))
+            else:
+                reason = str(period.get("reason") or "Недостаточно данных для расчёта")
+                advice = "" if period.get("missing_history") else \
+                    " Проверьте даты и суммы потоков, затем сохраните новый снимок."
+                content.append(f'<div class="info-box xirr-unavailable">{html_mod.escape(reason + advice)}</div>')
+            panels.append(
+                f'<section class="xirr-period-content" data-xirr-panel data-period="{key}" '
+                f'data-payouts="{variant}"{"" if selected else " hidden"}>{"".join(content)}</section>')
+    warnings = "".join(f'<div class="warn">{html_mod.escape(text)}</div>' for text in data.get("warnings") or [])
+    manual_note = (' Ручные потоки без указания счёта относятся к основному портфелю.'
+                   if contour == "broker" else "")
+    return (
+        f'<article class="card xirr-card {"xirr-iis" if contour == "iis" else ""}" '
+        f'id="{safe_id}" data-xirr-card>'
+        '<div class="card-heading"><div><span class="section-kicker">Фактический результат</span>'
+        '<h2>Доходность ваших денег (XIRR)</h2></div><span class="soft-badge">без роста от пополнений</span></div>'
+        f'<div class="subtabs xirr-tabs" role="group" aria-label="Период XIRR">{buttons}</div>'
+        '<label class="xirr-payout-option"><input type="checkbox" data-xirr-payout-toggle '
+        'onchange="setXirrPayouts(this.checked)"> <span>Учитывать выведенные на карту купоны и '
+        'дивиденды как вывод из портфеля</span></label>'
+        f'{warnings}{"".join(panels)}'
+        '<p class="xirr-help">Показывает годовую доходность именно ваших денег с учётом дат взносов: '
+        'пополнения не раздувают процент. Купоны, дивиденды и рост цены уже сидят в итоговой стоимости '
+        f'портфеля, поэтому не считаются пополнениями — иначе они посчитались бы дважды.{manual_note}</p>'
+        f'{_xirr_dietz_details(dietz)}</article>')
+
+
+def xirr_metric_html(data):
+    period = data["variants"]["without"]["12m"]
+    if not period.get("ok"):
+        return "—"
+    cls = "positive" if period["rate"] >= 0 else "negative"
+    return f'<span class="{cls}">{signed_ru(period["rate"] * 100, 1)}%</span>'
+
+
 def pnl_summary(rows):
     known = [r for r in rows if r.get("pnl_rub") is not None and r.get("cost_basis")]
     if not known:
@@ -5186,25 +5722,8 @@ def build_iis_account_panel(group, pf, today, bond_schedules, bond_schedule_erro
 
     history = load_contour_history("iis", pf, account_key=key)
     dietz = modified_dietz_for_history(history, flows, today=today)
-    if dietz.get("ok"):
-        period = dietz.get("period_days", dietz["days"])
-        period_note = "12 месяцев" if dietz.get("full_period") else f"доступный период: {period} дн."
-        dietz_value = f'{dietz["portfolio_total"]:+.2f}%'
-        dietz_cls = "positive" if dietz["portfolio_total"] >= 0 else "negative"
-        dietz_note = (f'Modified Dietz за {period_note}. Пополнения и выводы учтены как потоки, '
-                      'а не как прибыль.')
-    else:
-        dietz_value = "—"
-        dietz_cls = ""
-        dietz_note = dietz.get("reason", "Недостаточно снимков")
-    dietz_html = (
-        '<article class="card analytic-card"><div class="analytic-icon green-bg-soft"><svg><use href="#i-history"/></svg></div>'
-        '<span class="section-kicker">Фактический результат</span>'
-        f'<div class="analytic-value {dietz_cls}">{dietz_value}</div><h3>Фактическая доходность за 12 мес</h3>'
-        f'<p>{html_mod.escape(dietz_note)}</p><details><summary>Как пользоваться</summary><p>'
-        'Показатель учитывает снимки стоимости и денежные потоки этого ИИС. Если истории меньше '
-        'года, указан фактически доступный срок. Пополнение счёта не увеличивает доходность.'
-        '</p></details></article>')
+    xirr_data = calculate_xirr_periods(pf, history, total, today, "iis", account_key=key)
+    xirr_html = build_xirr_card(f'xirr-iis-{group["key"]}', xirr_data, dietz, contour="iis")
 
     account_dividends = [d for d in dividends or []
                          if position_is_iis({"account": d.get("account", "broker"),
@@ -5252,8 +5771,8 @@ def build_iis_account_panel(group, pf, today, bond_schedules, bond_schedule_erro
     return (
         f'<div class="iis-panel" data-iis-panel="{html_mod.escape(group["key"], quote=True)}"'
         + ('' if group["key"] == "all" else ' hidden') + '>'
-        f'{summary}{table}'
-        f'<div class="metrics-grid auto-fit analytics-cards">{contribution_html}{ytm_html}{dietz_html}{cashflow_html}</div>'
+        f'{summary}{xirr_html}{table}'
+        f'<div class="metrics-grid auto-fit analytics-cards">{contribution_html}{ytm_html}{cashflow_html}</div>'
         f'{principal_html}</div>')
 
 
@@ -5823,13 +6342,9 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
                 f'не докупать, разбавлять другими покупками.</div>')
 
     main_performance = modified_dietz_for_history(history, main_profile["flows"], today=today)
-    if main_performance.get("ok"):
-        performance = main_performance["portfolio_total"]
-        performance_cls = "positive" if performance >= 0 else "negative"
-        main_performance_html = (f'<span class="{performance_cls}">'
-                                 f'{performance:+.2f}%</span>')
-    else:
-        main_performance_html = "—"
+    main_xirr_data = calculate_xirr_periods(pf, history, total, today, "broker")
+    main_xirr_html = build_xirr_card("xirr-main", main_xirr_data, main_performance)
+    main_performance_html = xirr_metric_html(main_xirr_data)
     main_paper = total - cash
     main_dividends = [d for d in dividends or [] if not position_is_iis(
         {"account": d.get("account", "broker"), "is_iis": d.get("is_iis")}, pf)]
@@ -5976,7 +6491,7 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
     <article class="card metric"><div class="metric-top"><span>Подушка безопасности</span><svg class="green-icon"><use href="#i-shield"/></svg></div><strong>{fmt(liquid)} ₽</strong><div class="progress"><i style="width:{cushion_pct:.0f}%;background:var(--green)"></i></div><p>{cushion_pct:.0f}% от цели {fmt(cushion_target)} ₽ · основной контур</p></article>
     <article class="card metric"><div class="metric-top"><span>Пассивный доход</span><svg><use href="#i-income"/></svg></div><strong>{fmt(passive_monthly)} ₽<small>/мес</small></strong><p>Средний прогноз по купонам. Выплаты приходят неравномерно.</p></article>
     <article class="card metric"><div class="metric-top"><span>План на месяц</span><svg><use href="#i-goals"/></svg></div><strong>{fmt(spent)} ₽</strong><p>Из {fmt(amount)} ₽ · {len(plan)} шагов с учётом лимитов.</p><a href="#goals" class="metric-link">Посмотреть план <svg><use href="#i-arrow"/></svg></a></article>
-    <article class="card metric"><div class="metric-top"><span>Доходность за 12 мес</span><svg><use href="#i-history"/></svg></div><strong>{main_performance_html}</strong><p>Основной портфель. Пополнения не считаются доходом.</p></article>
+    <article class="card metric"><div class="metric-top"><span>XIRR за 12 мес</span><svg><use href="#i-history"/></svg></div><strong>{main_performance_html}</strong><p>Основной портфель. Годовая доходность денег с учётом дат взносов.</p></article>
     {key_rate_card}
   </div>{warn}
   <div class="two-columns overview-bottom"><article class="card"><div class="card-heading"><div><span class="section-kicker">Дисциплина</span><h3>Что требует внимания</h3></div><span class="count-badge">{min(3, len(advice))}</span></div><ul class="attention-list">{attention_html}</ul></article>
@@ -5986,14 +6501,14 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
 <section class="page" id="page-portfolio" data-title="Основной портфель" hidden>
   <div class="page-intro"><div><span class="section-kicker">Брокерский счёт · без ИИС</span><h2>Основной портфель</h2>
     <p>Состав, риски и решения только по обычному контуру.</p></div></div>
-  <div class="metrics-grid four compact-metrics">
+  <div class="metrics-grid three compact-metrics">
     <article class="card metric"><span>Стоимость с кэшем</span><strong>{fmt(total)} ₽</strong>{main_pnl_html}</article>
     <article class="card metric"><span>Свободные деньги</span><strong>{fmt(cash)} ₽</strong>
       <div class="inline-form server-only"><input id="cashInput" type="number" step="any" min="0" value="{cash:.0f}">
       <button class="button secondary small-button" onclick="updateCash()">Сохранить</button></div></article>
-    <article class="card metric"><span>Доходность за 12 мес</span><strong>{main_performance_html}</strong><p>Пополнения не считаются прибылью.</p></article>
     <article class="card metric"><span>Дюрация облигаций</span><strong>{main_duration_html}</strong><p>Чувствительность облигаций основного контура к изменению ставки.</p></article>
   </div>
+  {main_xirr_html}
   <div class="two-columns structure-grid">
     <article class="card"><div class="card-heading"><div><span class="section-kicker">Распределение</span><h3>Структура портфеля</h3></div></div><div class="allocation-wrap">
       {donut_svg(class_items)}<div class="legend">{legend}</div></div></article>
@@ -6196,6 +6711,8 @@ TINVEST_OP_LABELS = {
     "OPERATION_TYPE_BROKER_FEE": "Комиссия брокера",
     "OPERATION_TYPE_SERVICE_FEE": "Комиссия сервиса",
     "OPERATION_TYPE_INPUT": "Пополнение", "OPERATION_TYPE_OUTPUT": "Вывод",
+    "OPERATION_TYPE_DIV_EXT": "Выплата дивидендов на карту",
+    "OPERATION_TYPE_DIVIDEND_TRANSFER": "Передача дивидендного дохода",
     "OPERATION_TYPE_TAX": "Налог", "OPERATION_TYPE_DIV_TAX": "Налог с дивидендов",
     "OPERATION_TYPE_DIVIDEND_TAX": "Налог с дивидендов",
     "OPERATION_TYPE_ACCRUING": "Начисление", "OPERATION_TYPE_OVERNIGHT": "Овернайт",
@@ -6508,6 +7025,147 @@ def tinvest_cached_payments(pf, account_keys=None):
             continue
         result.extend(cache.get("items") or [])
     return result
+
+
+def cached_xirr_operations(pf):
+    """Кэш XIRR доступен и без токена; устаревание не скрывает прошлые данные."""
+    result = []
+    for cache in (((pf or {}).get("tinvest") or {}).get("xirr_flow_cache") or {}).values():
+        result.extend(dict(item) for item in cache.get("items") or [])
+    return result
+
+
+def _xirr_operation_batches(cfg, account_id, now):
+    """Годовые батчи от открытия счёта; без даты — не менее десяти лет."""
+    opened = str(_tinvest_account_meta(cfg, account_id).get("openedDate") or "")
+    try:
+        start = datetime.datetime.fromisoformat(opened.replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=datetime.timezone.utc)
+    except (TypeError, ValueError):
+        start = now - datetime.timedelta(days=3650)
+    start = start.astimezone(datetime.timezone.utc)
+    now = now.astimezone(datetime.timezone.utc)
+    batches = []
+    while start < now:
+        end = min(now, start + datetime.timedelta(days=365))
+        batches.append((start.isoformat(), end.isoformat()))
+        start = end
+    return batches
+
+
+def _xirr_cache_item(op, account_id, meta):
+    """Сохраняет только исполненные вводы/выводы и явные типы выплат.
+
+    Официальный DIV_EXT однозначно означает дивиденды на карту. COUPON,
+    DIVIDEND и DIVIDEND_TRANSFER не доказывают вывод из портфеля, поэтому
+    сохраняются отдельно для проверки и не становятся внешними потоками.
+    """
+    otype = _tinvest_operation_type(op)
+    external_types = {"OPERATION_TYPE_INPUT", "OPERATION_TYPE_OUTPUT", "OPERATION_TYPE_DIV_EXT"}
+    payment_types = {"OPERATION_TYPE_COUPON", "OPERATION_TYPE_DIVIDEND",
+                     "OPERATION_TYPE_DIVIDEND_TRANSFER"}
+    if otype not in external_types | payment_types:
+        return None
+    try:
+        raw_amount = _money(op.get("payment"))
+        day = _xirr_date(str(op.get("date") or "")[:10])
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if not math.isfinite(raw_amount) or not raw_amount:
+        return None
+    is_payout = otype == "OPERATION_TYPE_DIV_EXT"
+    if otype == "OPERATION_TYPE_INPUT":
+        amount = abs(raw_amount)
+    elif otype in ("OPERATION_TYPE_OUTPUT", "OPERATION_TYPE_DIV_EXT"):
+        amount = -abs(raw_amount)
+    else:
+        amount = abs(raw_amount)
+    return {
+        "id": str(op.get("id") or ""), "date": day.isoformat(), "amount": round(amount, 2),
+        "operation_type": otype, "category": "external" if otype in external_types else "issuer_payment",
+        "payout_to_card": is_payout, "source": "tinvest",
+        "account_key": f"tinvest:{account_id}", "account_id": str(account_id),
+        "is_iis": bool(meta.get("is_iis")),
+        "note": _tinvest_operation_label(otype),
+        "instrumentUid": str(op.get("instrumentUid") or ""),
+    }
+
+
+def tinvest_xirr_flow_history(pf, account_id, token=None, force=False):
+    """Вся история внешних потоков счёта с кэшем JSON на один час."""
+    cfg = pf.setdefault("tinvest", {})
+    caches = cfg.setdefault("xirr_flow_cache", {})
+    cached = caches.get(str(account_id)) or {}
+    token = token or cfg.get("token") or os.environ.get("TINVEST_TOKEN")
+    if not token:
+        return list(cached.get("items") or []), cached.get("warning")
+    cached_at = None
+    try:
+        cached_at = datetime.datetime.fromisoformat(str(cached.get("cached_at") or ""))
+    except (TypeError, ValueError):
+        pass
+    if (not force and cached_at
+            and datetime.datetime.now() - cached_at < datetime.timedelta(hours=1)):
+        return list(cached.get("items") or []), cached.get("warning")
+
+    now = datetime.datetime.now(datetime.timezone.utc)
+    meta = _tinvest_account_meta(cfg, account_id)
+    items = []
+    warnings = []
+    seen_ids = set()
+    seen_fallback = set()
+    for from_dt, to_dt in _xirr_operation_batches(cfg, account_id, now):
+        operations, warning = _tinvest_operations_by_cursor(account_id, token, from_dt, to_dt)
+        if warning:
+            warnings.append(warning)
+        for op in operations:
+            item = _xirr_cache_item(op, account_id, meta)
+            if not item:
+                continue
+            fallback = (item["category"], item["date"], item["amount"], item["operation_type"])
+            if item["id"] and item["id"] in seen_ids:
+                continue
+            if not item["id"] and fallback in seen_fallback:
+                continue
+            if item["id"]:
+                seen_ids.add(item["id"])
+            seen_fallback.add(fallback)
+            items.append(item)
+    items.sort(key=lambda item: (item["date"], item["id"]))
+    warning = " ".join(dict.fromkeys(warnings)) or None
+    caches[str(account_id)] = {
+        "cached_at": datetime.datetime.now().isoformat(timespec="seconds"),
+        "items": items, "warning": warning,
+    }
+    return items, warning
+
+
+def update_xirr_flow_cache(pf):
+    """Обновляет раздельные кэши выбранных счетов и сохраняет их в JSON."""
+    cfg = pf.setdefault("tinvest", {})
+    token = cfg.get("token") or os.environ.get("TINVEST_TOKEN")
+    if not token:
+        return []
+    before = json.dumps(cfg.get("xirr_flow_cache") or {}, ensure_ascii=False, sort_keys=True)
+    old_warning = cfg.get("xirr_flow_warning")
+    warnings = []
+    for account_id in _selected_account_ids(cfg):
+        try:
+            _, warning = tinvest_xirr_flow_history(pf, account_id, token)
+            if warning:
+                warnings.append(f"{_tinvest_account_meta(cfg, account_id).get('name')}: {warning}")
+        except Exception as exc:
+            warnings.append(f"{_tinvest_account_meta(cfg, account_id).get('name')}: "
+                            f"история потоков недоступна: {str(exc)[:160]}")
+    if warnings:
+        cfg["xirr_flow_warning"] = " ".join(warnings)
+    else:
+        cfg.pop("xirr_flow_warning", None)
+    after = json.dumps(cfg.get("xirr_flow_cache") or {}, ensure_ascii=False, sort_keys=True)
+    if before != after or old_warning != cfg.get("xirr_flow_warning"):
+        save_portfolio(pf)
+    return warnings
 
 
 def _tinvest_average_price(raw, kind):
@@ -7226,6 +7884,7 @@ class AppState:
             today = datetime.date.today()
             pf = load_portfolio()
             self.pf = pf
+            update_xirr_flow_cache(pf)
             # refresh_quotes=False: переиспользуем уже скачанные цены,
             # догружая только новые бумаги — правки портфеля мгновенные
             seed = None if refresh_quotes else self.cache
