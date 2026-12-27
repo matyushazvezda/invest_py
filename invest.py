@@ -38,6 +38,7 @@ import base64
 import datetime
 import html as html_mod
 import json
+import math
 import os
 import re
 import sqlite3
@@ -1080,6 +1081,276 @@ def build_generic_plan(amount, rows, cash, profile, iis_cfg=None):
     return plan
 
 
+def build_rebalance_plan(amount, rows, cache, cash, fee_pct=DEFAULT_BROKER_FEE_PCT,
+                         pf=None, targets=None, include_cash=False, cushion_first=True):
+    """Распределение только основного контура покупками без продаж.
+
+    targets — доли stock/bond/cash в процентах. Стоимость покупок включает
+    комиссию; эта же сумма используется в модели структуры после пополнения.
+    """
+    def number(value):
+        try:
+            result = float(value)
+        except (TypeError, ValueError):
+            return None
+        return result if math.isfinite(result) else None
+
+    amount = number(amount)
+    cash = number(cash)
+    fee_pct = number(fee_pct)
+    if amount is None or amount < 0:
+        return {"ok": False, "error": "Сумма новых денег должна быть числом не ниже нуля."}
+    if cash is None or cash < 0:
+        return {"ok": False, "error": "Свободный кэш не может быть отрицательным."}
+    if fee_pct is None or fee_pct < 0:
+        return {"ok": False, "error": "Комиссия должна быть числом не ниже нуля."}
+
+    profile = profile_settings(pf)
+    if targets is None:
+        target_pct = {k: profile["targets"][k] * 100 for k in ("stock", "bond", "cash")}
+    else:
+        target_pct = {k: number((targets or {}).get(k)) for k in ("stock", "bond", "cash")}
+    if any(v is None or v < 0 or v > 100 for v in target_pct.values()):
+        return {"ok": False, "error": "Каждая целевая доля должна быть от 0 до 100%.",
+                "targets": target_pct}
+    target_sum = sum(target_pct.values())
+    if abs(target_sum - 100.0) > 0.1:
+        return {"ok": False,
+                "error": f"Сумма целевых долей — {target_sum:.2f}%. Нормируйте их до 100%.",
+                "targets": target_pct}
+    target_pct = {k: v / target_sum * 100 for k, v in target_pct.items()}
+    target_weights = {k: v / 100 for k, v in target_pct.items()}
+    fee_rate = fee_pct / 100
+
+    main_rows = [r for r in rows_for_contour(rows, "broker", pf) if not r.get("zero")]
+    values, base_total, _, by_issuer = allocation_snapshot(main_rows, cash)
+    by_issuer = dict(by_issuer)
+    available = amount + (cash if include_cash else 0.0)
+    total_after = base_total + amount
+    planned = dict(values)
+    if include_cash:
+        planned["cash"] = max(0.0, planned["cash"] - cash)
+
+    labels = {"stock": "Акции", "bond": "Облигации", "cash": "Денежный фонд"}
+    purchases, skipped, notes = [], {}, []
+    remaining = available
+
+    def quote_for(cand, kind):
+        try:
+            q = get_quote(cand["secid"], cache)
+        except Exception as exc:
+            skipped[cand["secid"]] = {
+                "secid": cand["secid"], "name": cand["name"], "class": labels[kind],
+                "reason": f"Нет котировки: {exc}"}
+            return None
+        if kind == "bond":
+            ytm = number(q.get("ytm"))
+            price_pct = number(q.get("price_pct"))
+            full_price = number(q.get("full_price"))
+            if price_pct is None or full_price is None or full_price <= 0:
+                skipped[cand["secid"]] = {
+                    "secid": cand["secid"], "name": cand["name"], "class": labels[kind],
+                    "reason": "Нет котировки или полной цены с НКД — не покупаем."}
+                return None
+            if price_pct > BOND_MAX_PRICE_PCT:
+                skipped[cand["secid"]] = {
+                    "secid": cand["secid"], "name": cand["name"], "class": labels[kind],
+                    "reason": f"Цена {price_pct:.2f}% выше лимита {BOND_MAX_PRICE_PCT:g}%."}
+                return None
+            if ytm is None:
+                skipped[cand["secid"]] = {
+                    "secid": cand["secid"], "name": cand["name"], "class": labels[kind],
+                    "reason": "Нет доходности к погашению (YTM) — не покупаем."}
+                return None
+            if ytm < BOND_MIN_YTM:
+                skipped[cand["secid"]] = {
+                    "secid": cand["secid"], "name": cand["name"], "class": labels[kind],
+                    "reason": f"YTM {ytm:.1f}% ниже порога {BOND_MIN_YTM:g}%."}
+                return None
+        else:
+            price = number(q.get("price"))
+            if price is None or price <= 0:
+                skipped[cand["secid"]] = {
+                    "secid": cand["secid"], "name": cand["name"], "class": labels[kind],
+                    "reason": "Нет действующей котировки — не покупаем."}
+                return None
+        return q
+
+    candidates = {"stock": [], "bond": []}
+    candidate_values = {secid: 0.0 for secid in
+                        [c["secid"] for c in BONDS + STOCKS]}
+    for row in main_rows:
+        q = row.get("q")
+        if q and q.get("secid") in candidate_values:
+            candidate_values[q["secid"]] += float(row.get("value") or 0)
+    for cls, universe in (("stock", STOCKS), ("bond", BONDS)):
+        for cand in universe:
+            q = quote_for(cand, cls)
+            if q is not None:
+                candidates[cls].append((cand, q))
+        candidates[cls].sort(
+            key=lambda item: (candidate_values.get(item[0]["secid"], 0.0),
+                              [c["secid"] for c in universe].index(item[0]["secid"])))
+
+    lqdt_cand = {"secid": CASH_FUND, "name": "Фонд денежного рынка LQDT",
+                 "issuer": "Денежный рынок"}
+    lqdt = quote_for(lqdt_cand, "cash")
+
+    def buy(cand, q, cls, budget, purpose, reason):
+        nonlocal remaining
+        if cls == "stock":
+            try:
+                lot = max(1, int(q.get("lot") or 1))
+            except (TypeError, ValueError):
+                lot = 1
+            unit = number(q.get("price"))
+        elif cls == "bond":
+            lot, unit = 1, number(q.get("full_price"))
+        else:
+            lot, unit = 1, number(q.get("price"))
+        if unit is None or unit <= 0:
+            return 0.0
+        unit_cost = with_fee(unit * lot, fee_rate)
+        issuer = cand.get("issuer") or q.get("name") or cand["secid"]
+        exempt = cls == "cash" or issuer == "Минфин" or str(q.get("secid", "")).startswith("SU")
+        issuer_cap = None
+        if not exempt:
+            issuer_cap = (profile["max_issuer_weight"] * total_after
+                          - by_issuer.get(issuer, 0.0))
+            if issuer_cap < unit_cost - 1e-7:
+                skipped[cand["secid"]] = {
+                    "secid": cand["secid"], "name": cand["name"], "class": labels[cls],
+                    "reason": f"Лот выведет эмитента «{issuer}» за лимит "
+                              f"{profile['max_issuer_weight']:.0%}."}
+                return 0.0
+        qty_lots = int((min(budget, remaining) + 1e-7) // unit_cost)
+        if issuer_cap is not None:
+            qty_lots = min(qty_lots, int((issuer_cap + 1e-7) // unit_cost))
+        if qty_lots < 1:
+            skipped[cand["secid"]] = {
+                "secid": cand["secid"], "name": cand["name"], "class": labels[cls],
+                "reason": "Целый лот не влезает в остаток бюджета класса."}
+            return 0.0
+        qty = qty_lots * lot
+        cost = with_fee(qty * unit, fee_rate)
+        while qty_lots > 0 and (cost > remaining + 1e-7 or cost > budget + 1e-7
+                                or (issuer_cap is not None and cost > issuer_cap + 1e-7)):
+            qty_lots -= 1
+            qty = qty_lots * lot
+            cost = with_fee(qty * unit, fee_rate)
+        if not qty_lots:
+            return 0.0
+        cost = min(cost, remaining)
+        remaining = max(0.0, remaining - cost)
+        planned[cls] += cost
+        if not exempt:
+            by_issuer[issuer] = by_issuer.get(issuer, 0.0) + cost
+        if issuer_cap is not None and cost >= issuer_cap - 1e-5 and qty_lots * unit_cost < budget:
+            reason += f"; частично, до лимита эмитента {profile['max_issuer_weight']:.0%}"
+        purchases.append({
+            "secid": cand["secid"], "name": cand["name"], "class": labels[cls],
+            "class_key": cls, "qty": qty, "lots": qty_lots, "lot": lot,
+            "cost": cost, "fee": cost - qty * unit, "reason": reason,
+            "purpose": purpose, "class_weight_after": planned[cls] / total_after * 100
+            if total_after > 0 else 0.0,
+        })
+        skipped.pop(cand["secid"], None)
+        return cost
+
+    liquid = values["cash"]
+    cushion_target = profile["cushion_target"]
+    cushion_deficit = max(0.0, cushion_target - liquid)
+    cushion_info = {"target": cushion_target, "liquid": liquid,
+                    "deficit": cushion_deficit, "requested": 0.0, "spent": 0.0}
+    if cushion_first and cushion_deficit > 0 and remaining > 0:
+        cushion_budget = (remaining if cushion_deficit >= remaining
+                          else min(remaining * 0.5, cushion_deficit))
+        cushion_info["requested"] = cushion_budget
+        if lqdt is not None:
+            cushion_info["spent"] = buy(
+                lqdt_cand, lqdt, "cash", cushion_budget, "cushion",
+                "Закрываем цель подушки")
+        else:
+            notes.append("Подушку не удалось пополнить в LQDT без котировки; сумма остаётся в распределении.")
+    elif cushion_first:
+        notes.append(f"Подушка уже закрыта: {fmt(liquid)} ₽ при цели {fmt(cushion_target)} ₽; приоритет не применяется.")
+
+    blocked = set()
+    while remaining > 0.01 and len(blocked) < 3:
+        gaps = {cls: max(0.0, target_weights[cls] * total_after - planned[cls])
+                for cls in ("stock", "bond", "cash")}
+        order = sorted(("stock", "bond", "cash"),
+                       key=lambda cls: (-gaps[cls], ("stock", "bond", "cash").index(cls)))
+        cls = next((item for item in order if item not in blocked and gaps[item] > 0.01), None)
+        if cls is None:
+            break
+        bought = 0.0
+        if cls == "cash":
+            if lqdt is not None:
+                bought = buy(lqdt_cand, lqdt, cls, gaps[cls], "rebalance",
+                             "Докупаем недовес денежного фонда")
+        else:
+            for cand, q in candidates[cls]:
+                bought = buy(cand, q, cls, gaps[cls], "rebalance",
+                             f"Докупаем недовес: {labels[cls].lower()}")
+                if bought > 0:
+                    break
+        if bought <= 0:
+            blocked.add(cls)
+
+    residual_before = remaining
+    residual_spent = 0.0
+    if remaining > 0.01 and lqdt is not None:
+        residual_spent = buy(lqdt_cand, lqdt, "cash", remaining, "residual",
+                             "Остаток по лотам → в денежный фонд")
+    if residual_before - residual_spent > 0.005:
+        notes.append(f"Неразмещённый остаток {fmt(residual_before - residual_spent)} ₽ остаётся кэшем: целый лот не помещается.")
+
+    for cls, universe in (("stock", STOCKS), ("bond", BONDS)):
+        for cand in universe:
+            if cand["secid"] in skipped or any(p["secid"] == cand["secid"] for p in purchases):
+                continue
+            gap = target_weights[cls] * total_after - planned[cls]
+            reason = ("Перевес — не докупаем." if gap < -0.01 else
+                      "Класс уже у целевой доли — покупка не нужна." if gap <= 0.01 else
+                      "Целый лот не влезает в остаток бюджета класса.")
+            skipped[cand["secid"]] = {"secid": cand["secid"], "name": cand["name"],
+                                      "class": labels[cls], "reason": reason}
+
+    planned["cash"] += remaining
+    after_total = sum(planned.values())
+    before_weights = {cls: (values[cls] / base_total * 100 if base_total > 0 else 0.0)
+                      for cls in values}
+    after_weights = {cls: (planned[cls] / after_total * 100 if after_total > 0 else 0.0)
+                     for cls in planned}
+    for purchase in purchases:
+        if purchase["class_key"] == "cash":
+            purchase["class_weight_after"] = after_weights["cash"]
+    deviation_before = sum(abs(before_weights[cls] - target_pct[cls]) for cls in target_pct)
+    deviation_after = sum(abs(after_weights[cls] - target_pct[cls]) for cls in target_pct)
+    purchase_total = sum(p["cost"] for p in purchases if p["purpose"] != "residual")
+    spent_total = sum(p["cost"] for p in purchases)
+    purchased_secids = {p["secid"] for p in purchases}
+    candidate_secids = {c["secid"] for c in BONDS + STOCKS}
+    skipped_list = [item for secid, item in skipped.items()
+                    if secid in candidate_secids and secid not in purchased_secids]
+    return {
+        "ok": True, "available": available, "amount": amount,
+        "included_cash": cash if include_cash else 0.0,
+        "purchase_total": purchase_total, "spent_total": spent_total,
+        "cash_fund_remainder": max(0.0, available - purchase_total),
+        "remaining_cash": remaining, "residual_spent": residual_spent,
+        "purchases": purchases,
+        "skipped": sorted(skipped_list, key=lambda item: (item["class"], item["secid"])),
+        "notes": notes, "cushion": cushion_info,
+        "targets": target_pct, "before": values, "after": planned,
+        "before_weights": before_weights, "after_weights": after_weights,
+        "before_total": base_total, "after_total": after_total,
+        "deviation_before": deviation_before, "deviation_after": deviation_after,
+        "deviation_metric": "Сумма абсолютных отклонений по трём классам, п.п.",
+    }
+
+
 def build_plan(amount, today, rows, cache, cash, fee_pct=DEFAULT_BROKER_FEE_PCT, pf=None):
     profile = profile_settings(pf)
     if profile["plan_mode"] == "generic":
@@ -2000,6 +2271,39 @@ td span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px;
 .simple-checklist li { position: relative; padding-left: 18px; color: var(--text-soft); font-size: 11px; line-height: 1.6; }
 .simple-checklist li::before { content: "✓"; position: absolute; left: 0; color: var(--green); }
 
+.plan-tabs { flex: none; margin: 0; }
+.allocation-plan { min-width: 0; }
+.allocation-plan h4 { margin: 0 0 5px; font-size: 13px; }
+.rebalance-controls { display: grid; grid-template-columns: minmax(170px, .45fr) minmax(0, 1fr); gap: 14px; align-items: end; margin-top: 16px; }
+.rebalance-controls label, .rebalance-targets label { display: flex; flex-direction: column; gap: 6px; min-width: 0; color: var(--muted); font-size: 11px; }
+.rebalance-controls input, .rebalance-targets input { width: 100%; min-width: 0; }
+.rebalance-formula { min-width: 0; padding: 10px 12px; border: 1px solid var(--border-soft); border-radius: 9px; background: #131a23; color: var(--text-soft); font-size: 12px; overflow-wrap: anywhere; }
+.rebalance-check { display: flex; align-items: flex-start; gap: 9px; margin-top: 14px; color: var(--text-soft); font-size: 12px; line-height: 1.5; cursor: pointer; }
+.rebalance-check input { flex: none; margin-top: 2px; }
+.rebalance-target-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; }
+.rebalance-targets { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; margin-top: 10px; }
+.rebalance-validation { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.rebalance-validation[hidden] { display: none; }
+.rebalance-actions { margin-top: 17px; }
+.rebalance-result { min-width: 0; margin-top: 17px; }
+.rebalance-summary { padding: 16px; border: 1px solid #2c4665; border-radius: 11px; background: #142235; }
+.rebalance-summary > span { display: block; color: #91a8c3; font-size: 10px; text-transform: uppercase; letter-spacing: .06em; }
+.rebalance-summary > strong { display: block; margin-top: 7px; color: #e0ebf8; font-size: 18px; line-height: 1.45; overflow-wrap: anywhere; }
+.rebalance-summary > p { margin-top: 7px; color: #96a9bd; font-size: 11px; line-height: 1.55; }
+.rebalance-structure { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.rebalance-structure > div { min-width: 0; padding: 11px; border: 1px solid var(--border-soft); border-radius: 9px; background: #131a23; }
+.rebalance-structure span, .rebalance-structure small { display: block; color: var(--muted); font-size: 10px; }
+.rebalance-structure strong { display: block; margin: 5px 0; font-size: 13px; overflow-wrap: anywhere; }
+.rebalance-deviation { margin-top: 12px; color: var(--text-soft); font-size: 12px; line-height: 1.6; }
+.rebalance-table { min-width: 960px; }
+.rebalance-skipped { list-style: none; margin-top: 10px; }
+.rebalance-skipped li { display: grid; grid-template-columns: minmax(150px, .6fr) minmax(0, 1fr); gap: 14px; padding: 10px 0; border-top: 1px solid var(--border-soft); }
+.rebalance-skipped li:first-child { border-top: 0; }
+.rebalance-skipped strong { display: block; font-size: 11px; }
+.rebalance-skipped span { display: block; margin-top: 3px; color: var(--muted); font-size: 10px; }
+.rebalance-skipped p { color: var(--muted); font-size: 11px; line-height: 1.55; }
+.rebalance-notes { margin-top: 12px; padding-left: 18px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+
 /* Выплаты */
 .segmented { display: flex; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
 .segmented button { min-height: 30px; padding: 5px 10px; border: 0; background: transparent; color: var(--muted); font-size: 10px; }
@@ -2184,6 +2488,11 @@ dialog form { display: flex; flex-direction: column; gap: 15px; }
   .monthly-plan .card-heading { flex-direction: column; }
   .plan-total { width: 100%; flex-wrap: wrap; }
   .plan-total > span { margin-right: auto; }
+  .plan-tabs { display: grid; grid-template-columns: minmax(0, 1fr); overflow: visible; }
+  .plan-tabs button { white-space: normal; }
+  .rebalance-controls, .rebalance-targets, .rebalance-structure { grid-template-columns: minmax(0, 1fr); }
+  .rebalance-target-heading { align-items: flex-start; flex-direction: column; }
+  .rebalance-skipped li { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .plan-step { align-items: flex-start; gap: 9px; padding: 11px; }
   .plan-step > strong { padding-top: 15px; font-size: 11px; }
   .plan-aside { display: block; }
@@ -3061,6 +3370,119 @@ function selectIISGroup(key, store=true) {
   if (store) localStorage.setItem('invest_iis_group', valid);
 }
 
+function selectPlanMode(mode, store=true) {
+  const valid = mode === 'rebalance' ? 'rebalance' : 'classic';
+  document.querySelectorAll('[data-plan-panel]').forEach(panel => {
+    panel.hidden = panel.dataset.planPanel !== valid;
+  });
+  document.querySelectorAll('[data-plan-mode]').forEach(button => {
+    const active = button.dataset.planMode === valid;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-selected', String(active));
+    button.tabIndex = active ? 0 : -1;
+  });
+  if (store) localStorage.setItem('invest_plan_mode', valid);
+  if (valid === 'rebalance') updateRebalanceAvailable();
+}
+
+function rebalanceNumber(id) {
+  const el = document.getElementById(id);
+  const value = el ? Number.parseFloat(el.value) : NaN;
+  return Number.isFinite(value) ? value : NaN;
+}
+
+function formatRebalanceRub(value) {
+  return `${Math.round(value).toLocaleString('ru-RU')} ₽`;
+}
+
+function rebalanceData() {
+  const el = document.getElementById('rebalanceData');
+  if (!el) return {cash: 0, current: null};
+  try { return JSON.parse(el.textContent); }
+  catch (e) { return {cash: 0, current: null}; }
+}
+
+function updateRebalanceAvailable() {
+  const el = document.getElementById('rebalanceAvailable');
+  if (!el) return;
+  const rawAmount = rebalanceNumber('rebalanceAmount');
+  const amount = Number.isFinite(rawAmount) && rawAmount >= 0 ? rawAmount : 0;
+  const includeCash = document.getElementById('rebalanceIncludeCash').checked;
+  const cash = Number(rebalanceData().cash) || 0;
+  const available = amount + (includeCash ? cash : 0);
+  el.textContent = includeCash
+    ? `Доступно: ${formatRebalanceRub(amount)} + ${formatRebalanceRub(cash)} кэш = ${formatRebalanceRub(available)}`
+    : `Доступно: ${formatRebalanceRub(amount)} (кэш не включён)`;
+}
+
+function fillRebalanceCurrent() {
+  const current = rebalanceData().current;
+  if (!current) return toast('В основном портфеле пока нет стоимости для расчёта текущих долей', true);
+  document.getElementById('rebalanceStock').value = Number(current.stock).toFixed(2);
+  document.getElementById('rebalanceBond').value = Number(current.bond).toFixed(2);
+  document.getElementById('rebalanceCash').value = Number(current.cash).toFixed(2);
+  document.getElementById('rebalanceValidation').hidden = true;
+}
+
+function showRebalanceValidation(message) {
+  document.getElementById('rebalanceValidationText').textContent = message;
+  document.getElementById('rebalanceValidation').hidden = false;
+}
+
+function normalizeRebalanceTargets() {
+  const values = ['rebalanceStock', 'rebalanceBond', 'rebalanceCash'].map(rebalanceNumber);
+  if (values.some(value => !Number.isFinite(value) || value < 0)) {
+    return showRebalanceValidation('Введите три неотрицательные доли, затем повторите нормирование.');
+  }
+  const sum = values.reduce((total, value) => total + value, 0);
+  if (sum <= 0) return showRebalanceValidation('Сумма долей равна нулю. Укажите хотя бы одну долю выше нуля.');
+  ['rebalanceStock', 'rebalanceBond', 'rebalanceCash'].forEach((id, index) => {
+    document.getElementById(id).value = (values[index] / sum * 100).toFixed(2);
+  });
+  document.getElementById('rebalanceValidation').hidden = true;
+}
+
+async function calculateRebalance() {
+  if (!isServer) return toast('Запустите скрипт без --no-server для расчёта', true);
+  const amount = rebalanceNumber('rebalanceAmount');
+  if (!Number.isFinite(amount) || amount < 0) {
+    return showRebalanceValidation('Сумма новых денег должна быть числом не ниже нуля.');
+  }
+  const values = ['rebalanceStock', 'rebalanceBond', 'rebalanceCash'].map(rebalanceNumber);
+  if (values.some(value => !Number.isFinite(value) || value < 0 || value > 100)) {
+    return showRebalanceValidation('Каждая целевая доля должна быть от 0 до 100%.');
+  }
+  const sum = values.reduce((total, value) => total + value, 0);
+  if (Math.abs(sum - 100) > 0.1) {
+    return showRebalanceValidation(`Сумма долей — ${sum.toFixed(2)}%. Нажмите «Нормировать до 100%» или измените значения.`);
+  }
+  document.getElementById('rebalanceValidation').hidden = true;
+  if (busy) return;
+  busy = true;
+  const button = document.getElementById('rebalanceCalculate');
+  button.disabled = true;
+  button.textContent = 'Расчёт...';
+  try {
+    const res = await fetch('/api/rebalance', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({
+        amount, targets: {stock: values[0], bond: values[1], cash: values[2]},
+        include_cash: document.getElementById('rebalanceIncludeCash').checked,
+        cushion_first: document.getElementById('rebalanceCushion').checked
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Ошибка сервера');
+    document.getElementById('rebalanceResult').innerHTML = data.html;
+  } catch (e) {
+    toast(e.message, true);
+  } finally {
+    busy = false;
+    button.disabled = false;
+    button.textContent = 'Рассчитать распределение';
+  }
+}
+
 function saveIISPeriod(value) {
   apiCall('/api/portfolio', {action: 'iis_period', days: parseInt(value, 10)});
 }
@@ -3088,6 +3510,7 @@ async function syncDom() {
     applyUiScale(localStorage.getItem('invest_ui_scale') || '1', false);
     initInteractiveCharts();
     showSection(activeSection, false, false);
+    selectPlanMode(localStorage.getItem('invest_plan_mode') || 'classic', false);
     selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
     const sel = document.getElementById('autoSelect');
     if (sel) sel.value = localStorage.getItem('invest_autorefresh') || '0';
@@ -3501,6 +3924,7 @@ window.addEventListener('DOMContentLoaded', () => {
   const initialSection = sectionTitles[hashSection] ? hashSection :
     (localStorage.getItem('invest_section') || 'overview');
   showSection(initialSection, true, false);
+  selectPlanMode(localStorage.getItem('invest_plan_mode') || 'classic', false);
   selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
   const sel = document.getElementById('autoSelect');
   if (isServer) {
@@ -5024,8 +5448,58 @@ def build_goal_card(goal, pace, today):
   <div class="goal-insight{' green-insight' if goal.get('type') == 'cushion' else ''}">{html_mod.escape(insight)}</div></article>'''
 
 
+def render_rebalance_result(result):
+    if not result.get("ok"):
+        return (f'<div class="warn" role="alert">{html_mod.escape(result.get("error", "Не удалось рассчитать распределение."))}</div>')
+
+    def pct(value):
+        return f"{value:.1f}%".replace(".", ",")
+
+    labels = {"stock": "Акции", "bond": "Облигации", "cash": "Денежный фонд"}
+    structure = []
+    for cls in ("stock", "bond", "cash"):
+        structure.append(
+            f'<div><span>{labels[cls]}</span><strong>{pct(result["before_weights"][cls])} → '
+            f'{pct(result["after_weights"][cls])}</strong><small>цель {pct(result["targets"][cls])}</small></div>')
+    purchase_rows = []
+    for item in result["purchases"]:
+        qty = f'{item["qty"]} шт'
+        if item["class_key"] == "stock" and item["lot"] > 1:
+            qty += f' / {item["lots"]} лот.'
+        purchase_rows.append(
+            f'<tr><td><strong>{html_mod.escape(item["name"])}</strong><span>{html_mod.escape(item["secid"])}</span></td>'
+            f'<td>{html_mod.escape(item["class"])}</td><td class="num">{qty}</td>'
+            f'<td class="num"><strong>{fmt(item["cost"])} ₽</strong><span>с комиссией</span></td>'
+            f'<td class="num">{pct(item["class_weight_after"])}</td>'
+            f'<td>{html_mod.escape(item["reason"])}</td></tr>')
+    purchases_html = (
+        '<div class="muted scroll-hint">Таблицу можно прокрутить по горизонтали →</div>'
+        '<div class="table-scroll"><table class="rebalance-table"><thead><tr><th>Бумага</th>'
+        '<th>Класс</th><th class="num">Кол-во</th><th class="num">Сумма покупки</th>'
+        '<th class="num">Доля класса после</th><th>Почему</th></tr></thead><tbody>'
+        + "".join(purchase_rows) + '</tbody></table></div>' if purchase_rows else
+        '<p class="muted">Подходящих покупок нет: посмотрите причины в блоке ниже.</p>')
+    skipped_html = "".join(
+        f'<li><div><strong>{html_mod.escape(item["name"])}</strong><span>{html_mod.escape(item["secid"])} · '
+        f'{html_mod.escape(item["class"])}</span></div><p>{html_mod.escape(item["reason"])}</p></li>'
+        for item in result["skipped"])
+    if not skipped_html:
+        skipped_html = '<li><p>Все кандидаты стратегии вошли в распределение.</p></li>'
+    notes = "".join(f'<li>{html_mod.escape(note)}</li>' for note in result["notes"])
+    deviation_word = "снизится" if result["deviation_after"] <= result["deviation_before"] else "изменится"
+    return f'''
+<div class="rebalance-summary"><span>Итог распределения</span><strong>Распределяем {fmt(result["available"])} ₽ → в покупки {fmt(result["purchase_total"])} ₽, остаток в денежный фонд {fmt(result["cash_fund_remainder"])} ₽</strong>
+  <p>В покупки входят целевое распределение и подушка. Остаток по лотам направлен в LQDT или оставлен кэшем; все суммы покупок включают комиссию.</p></div>
+<div class="rebalance-structure">{''.join(structure)}</div>
+<p class="rebalance-deviation">Отклонение от цели {deviation_word} с <b>{pct(result["deviation_before"])} п.п.</b> до <b>{pct(result["deviation_after"])} п.п.</b> — сумма модулей отклонений по трём классам.</p>
+{purchases_html}
+<details class="details-block"><summary>Что было пропущено и почему</summary><ul class="rebalance-skipped">{skipped_html}</ul></details>
+{f'<ul class="rebalance-notes">{notes}</ul>' if notes else ''}
+<p class="card-footnote">Ребалансировка предлагает только покупки на новые деньги и не продаёт бумаги. Это помощь в дисциплине пополнений, а не индивидуальная инвестиционная рекомендация.</p>'''
+
+
 def build_goals_section(pf, liquid, passive_monthly, amount, spent, fee_pct, plan_html,
-                        rem_html, today):
+                        rem_html, today, main_rows=None, cash=0.0):
     goals = goal_settings(pf, liquid, passive_monthly)
     cards = []
     for goal in goals:
@@ -5034,15 +5508,48 @@ def build_goals_section(pf, liquid, passive_monthly, amount, spent, fee_pct, pla
     if not cards:
         cards.append('<p class="muted">Целей пока нет. Нажмите «Новая цель», чтобы добавить первую.</p>')
     goal_json = html_mod.escape(json.dumps(goals, ensure_ascii=False), quote=False)
+    current_values, current_total, _, _ = allocation_snapshot(main_rows or [], cash)
+    current_weights = ({cls: current_values[cls] / current_total * 100
+                        for cls in ("stock", "bond", "cash")}
+                       if current_total > 0 else None)
+    default_targets = {cls: profile_settings(pf)["targets"][cls] * 100
+                       for cls in ("stock", "bond", "cash")}
+    rebalance_json = html_mod.escape(json.dumps({
+        "cash": float(cash), "current": current_weights,
+    }, ensure_ascii=False), quote=False)
     return f'''
 <div class="page-intro"><div><span class="section-kicker">Цель → регулярный взнос → понятный срок</span><h2 id="goals-title">План и цели</h2><p>Крупные планы переведены в суммы и шаги на каждый месяц.</p></div>
   <button class="button primary server-only" id="add-goal" type="button" onclick="openGoalForm('')"><svg><use href="#i-plus"/></svg>Новая цель</button></div>
 <div class="goals-grid">{''.join(cards)}</div>
 <div class="model-note"><svg><use href="#i-info"/></svg><div><strong>Как читать прогноз</strong><p>«По плану» — помесячная симуляция с указанным взносом и ставкой цели. Для подушки ставка 0%, для остальных целей она редактируется. Для пассивного дохода целевой капитал = цель в месяц × 12 / ставка; текущий капитал оценивается так же по текущему потоку. «При текущем темпе» — средний чистый взнос контура за последние 3 месяца. Максимум 600 месяцев. <b>Это расчётная модель, а не гарантия доходности или даты.</b></p></div></div>
-<article class="card monthly-plan"><div class="card-heading"><div><span class="section-kicker">Очередность важна</span><h3>План покупок на месяц</h3></div>
-  <div class="plan-total"><span>Новые деньги</span><label><input id="amountInput" type="number" min="0" step="any" value="{amount:.0f}" aria-label="Новые деньги на месяц в рублях"> ₽</label><button class="button secondary small-button" onclick="updateAmount()">Пересчитать</button></div></div>
-  <div class="plan-total-summary"><span>К покупке по плану: <b>{fmt(spent)} ₽</b></span><label>Комиссия <input id="feeInput" type="number" step="0.01" min="0" max="10" value="{fee_pct:g}" aria-label="Комиссия брокера в процентах">% <button class="button secondary small-button" onclick="updateFee()">Сохранить</button></label></div>
-  <div class="plan">{plan_html}</div></article>
+<article class="card monthly-plan allocation-plan"><div class="card-heading"><div><span class="section-kicker">Очередность важна</span><h3>Распределение новых денег</h3></div>
+  <div class="subtabs plan-tabs" role="tablist" aria-label="Режим планирования">
+    <button id="plan-tab-classic" class="active" type="button" role="tab" aria-selected="true" aria-controls="plan-classic" data-plan-mode="classic" onclick="selectPlanMode('classic')">Классический план</button>
+    <button id="plan-tab-rebalance" type="button" role="tab" aria-selected="false" aria-controls="plan-rebalance" data-plan-mode="rebalance" onclick="selectPlanMode('rebalance')">Ребалансировка новыми деньгами</button></div></div>
+  <section id="plan-classic" data-plan-panel="classic" role="tabpanel" aria-labelledby="plan-tab-classic">
+    <div class="card-heading"><div><h4>Классический план покупок на месяц</h4><p class="muted">Прежняя очередность: ИИС в запланированные месяцы, подушка, лестница, акции и остаток.</p></div>
+      <div class="plan-total"><span>Новые деньги</span><label><input id="amountInput" type="number" min="0" step="any" value="{amount:.0f}" aria-label="Новые деньги на месяц в рублях"> ₽</label><button class="button secondary small-button server-only" onclick="updateAmount()">Пересчитать</button></div></div>
+    <div class="plan-total-summary"><span>К покупке по плану: <b>{fmt(spent)} ₽</b></span><label>Комиссия <input id="feeInput" type="number" step="0.01" min="0" max="10" value="{fee_pct:g}" aria-label="Комиссия брокера в процентах">% <button class="button secondary small-button server-only" onclick="updateFee()">Сохранить</button></label></div>
+    <div class="plan">{plan_html}</div></section>
+  <section id="plan-rebalance" data-plan-panel="rebalance" role="tabpanel" aria-labelledby="plan-tab-rebalance" hidden>
+    <p class="table-explanation">Расчёт учитывает только основной портфель: обычные и ручные позиции broker. Позиции, кэш и потоки ИИС не входят ни в веса классов, ни в распределение.</p>
+    <div class="rebalance-controls">
+      <label>Новые деньги, ₽<input id="rebalanceAmount" type="number" min="0" step="any" value="{amount:.0f}" oninput="updateRebalanceAvailable()"></label>
+      <div class="rebalance-formula" id="rebalanceAvailable" aria-live="polite"></div></div>
+    <label class="rebalance-check"><input id="rebalanceIncludeCash" type="checkbox" onchange="updateRebalanceAvailable()"> <span>Учесть свободный кэш основного портфеля</span></label>
+    <div class="rebalance-target-heading"><h4>Целевые доли по классам</h4><button class="button secondary small-button" type="button" onclick="fillRebalanceCurrent()">Взять текущие доли</button></div>
+    <div class="rebalance-targets">
+      <label>Акции, %<input id="rebalanceStock" type="number" min="0" max="100" step="0.01" value="{default_targets['stock']:.2f}"></label>
+      <label>Облигации, %<input id="rebalanceBond" type="number" min="0" max="100" step="0.01" value="{default_targets['bond']:.2f}"></label>
+      <label>Денежный фонд (LQDT + кэш), %<input id="rebalanceCash" type="number" min="0" max="100" step="0.01" value="{default_targets['cash']:.2f}"></label></div>
+    <div class="warn rebalance-validation" id="rebalanceValidation" role="alert" hidden><span id="rebalanceValidationText"></span><button class="button secondary small-button" id="rebalanceNormalize" type="button" onclick="normalizeRebalanceTargets()">Нормировать до 100%</button></div>
+    <label class="rebalance-check"><input id="rebalanceCushion" type="checkbox" checked> <span>Сначала пополнить подушку до цели</span></label>
+    <p class="card-footnote">Правило подушки: если всей доступной суммы не хватает до цели, направляем 100% в LQDT; иначе — 50% доступной суммы, но не больше дефицита. Если подушка уже закрыта, эта настройка нейтрально игнорируется.</p>
+    <details class="details-block"><summary>Как распределяются деньги</summary><p>После подушки каждый шаг закрывает самый большой недовес класса в рублях. Перевешенные классы не докупаем. Внутри акций и облигаций сначала выбирается бумага с наименьшей текущей суммой среди кандидатов стратегии, при равенстве — порядок списков BONDS/STOCKS: так облигации закрывают наименее заполненную ступень лестницы.</p><p>Покупки проверяются с учётом будущего веса эмитента, цены и YTM облигации, НКД, целых лотов и комиссии {fee_pct:g}%. ОФЗ и эмитент «Минфин» освобождены от лимита эмитента, как в контроле основной стратегии.</p></details>
+    <div class="rebalance-actions server-only"><button class="button primary" id="rebalanceCalculate" type="button" onclick="calculateRebalance()">Рассчитать распределение</button></div>
+    <div id="rebalanceResult" class="rebalance-result" aria-live="polite"><div class="info-box">Задайте параметры и нажмите «Рассчитать распределение». Результат появится здесь без изменения классического плана и снимков в БД.</div></div>
+  </section>
+  <script type="application/json" id="rebalanceData">{rebalance_json}</script></article>
 <article class="card"><div class="card-heading"><div><span class="section-kicker">Полезная привычка</span><h3>Напоминания</h3></div></div><ul class="simple-checklist">{rem_html}</ul></article>
 <script type="application/json" id="goalData">{goal_json}</script>
 <dialog id="goal-dialog" aria-labelledby="goal-dialog-title"><form id="goal-form" onsubmit="saveGoal(event)">
@@ -5387,7 +5894,8 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
         '<a href="#goals" aria-label="Перейти к плану"><svg><use href="#i-arrow"/></svg></a></li>'
         for item in advice[:3]) or '<li><span class="attention-mark green-bg"></span><div><strong>Данные обновлены. Дополнительных действий не требуется.</strong></div></li>'
     goals_html = build_goals_section(
-        pf, liquid, passive_monthly, amount, spent, fee_pct, plan_html, rem_html, today)
+        pf, liquid, passive_monthly, amount, spent, fee_pct, plan_html, rem_html, today,
+        main_rows=main_rows, cash=cash)
 
     return f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
@@ -6857,6 +7365,17 @@ def make_handler(state: AppState):
                     run_id = state.recompute(save_db=True)
                     return self._send_json(
                         200, {"reload": True, "message": f"Снимок №{run_id} сохранён в БД"})
+
+                if self.path == "/api/rebalance":
+                    with state.lock:
+                        result = build_rebalance_plan(
+                            data.get("amount", 0),
+                            rows_for_contour(state.rows, "broker", state.pf),
+                            state.cache, state.cash, fee_pct=state.fee_pct, pf=state.pf,
+                            targets=data.get("targets"),
+                            include_cash=bool(data.get("include_cash", False)),
+                            cushion_first=bool(data.get("cushion_first", True)))
+                    return self._send_json(200, {"html": render_rebalance_result(result)})
 
                 if self.path == "/api/amount":
                     state.amount = max(0.0, float(data.get("amount", 0)))
