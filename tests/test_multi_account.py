@@ -356,6 +356,17 @@ class DashboardSectionsTest(unittest.TestCase):
         self.assertIn("<tfoot>", html)
         self.assertNotIn('<th class="num">НКД</th>', html)
 
+    def test_hero_sparkline_has_gradient_and_only_one_endpoint(self):
+        points = [(f"2026-12-{day:02d}T12:00:00", 100 + day) for day in range(1, 21)]
+        html = invest.hero_sparkline_svg(points)
+        self.assertIn('class="hero-sparkline"', html)
+        self.assertIn('id="hero-sparkline-fill"', html)
+        self.assertEqual(html.count("<circle"), 1)
+        self.assertNotIn("chart-hover", html)
+        self.assertNotIn("max-width", html)
+        self.assertIn("01.12.2026", html)
+        self.assertIn("20.12.2026", html)
+
     def test_navigation_and_all_legacy_blocks_render(self):
         old_db = invest.DB_FILE
         try:
@@ -392,6 +403,12 @@ class DashboardSectionsTest(unittest.TestCase):
         self.assertIn('class="svg-defs"', html)
         self.assertIn("document.body.classList.add('menu-open')", html)
         self.assertIn("--surface-raised: #1b222c", html)
+        self.assertIn("max-width: calc(1840px / var(--ui-scale))", html)
+        self.assertIn("font-size: 13.5px", html)
+        self.assertIn("font-size: 11.5px", html)
+        self.assertIn('class="scale-control"', html)
+        self.assertIn("applyUiScale(localStorage.getItem('invest_ui_scale')", html)
+        self.assertLess(html.index("Позиции и результат"), html.index("Структура портфеля"))
         self.assertNotIn('class="section-nav"', html)
         self.assertNotIn("https://cdn", html)
         self.assertNotIn("<script src=", html)

@@ -1575,7 +1575,10 @@ def benchmark_performance(history, flows, imoex):
         used += 1
 
     if not used:
-        return {"ok": False, "reason": "Не удалось сопоставить снимки с торговыми днями IMOEX."}
+        return {"ok": False, "reason": (
+            "Не удалось сопоставить снимки с торговыми днями IMOEX. Для сравнения нужны "
+            "снимки портфеля, сделанные в разные торговые дни (не в один день или в "
+            "выходные подряд), и доступные котировки индекса IMOEX.")}
     days = max((points[-1][0] - points[0][0]).days, 1)
     return {
         "ok": True, "labels": labels, "portfolio": portfolio_series,
@@ -1680,7 +1683,7 @@ button, input, select { font: inherit; }
 button, a, input, select, summary { -webkit-tap-highlight-color: transparent; }
 button { color: inherit; }
 a { color: inherit; text-decoration: none; }
-svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+svg { fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 button, select, input { border: 1px solid var(--border); background: var(--surface-soft); color: var(--text); border-radius: 9px; }
 button { cursor: pointer; }
 button:hover { border-color: #4a617e; }
@@ -2382,6 +2385,77 @@ ul.rem li::before { content: "• "; color: var(--blue); font-weight: 700; }
   .step { flex-wrap: wrap; }
   .step .cost { width: 100%; margin-left: 0; padding-left: 27px; }
 }
+
+/* Десктопная читаемость и пользовательский масштаб */
+:root { --ui-scale: 1; }
+.scale-control { display: inline-flex; align-items: center; padding: 3px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-soft); }
+.scale-control button { min-height: 30px; padding: 4px 8px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
+.scale-control button.active { border-radius: 7px; background: #263b58; color: #dbe9ff; }
+.scale-label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+.topbar, .page, .fixture-note, .footer { zoom: var(--ui-scale); width: calc(100% / var(--ui-scale)); max-width: calc(1840px / var(--ui-scale)); }
+.donut-svg { width: 190px; height: 190px; flex: none; }
+.history-chart { display: block; width: 100%; height: auto; min-height: 170px; }
+.hero-chart { width: 100%; min-width: 0; }
+.hero-chart svg.hero-sparkline { display: block; width: 100%; height: 180px; }
+.hero-placeholder { display: grid; min-height: 180px; place-items: center; color: var(--muted); font-size: 13px; text-align: center; }
+
+@media (min-width: 761px) {
+  :root { --sidebar-width: 256px; }
+  body { font-size: 15px; line-height: 1.5; }
+  .main { margin-left: var(--sidebar-width); padding: 0 32px; min-width: 0; }
+  .page, .topbar, .footer, .fixture-note { max-width: calc(1840px / var(--ui-scale)); margin: 0 auto; width: calc(100% / var(--ui-scale)); }
+  .sidebar { padding: 27px 16px 22px; }
+  .brand strong { font-size: 18px; }
+  .brand small { font-size: 12px; }
+  .nav-link { min-height: 48px; font-size: 14.5px; }
+  .nav-link svg { width: 20px; height: 20px; }
+  .nav-badge { font-size: 11px; }
+  .sidebar-bottom > p { font-size: 12px; }
+  .discipline-note strong { font-size: 12px; }
+  .discipline-note small { font-size: 11px; }
+  .topbar { min-height: 94px; }
+  .topbar h1 { font-size: 24px; }
+  .eyebrow { font-size: 13px; }
+  .topbar-actions .button { min-height: 38px; font-size: 13.5px; }
+  .topbar-actions select { font-size: 12.5px; }
+  .page-intro h2 { font-size: 28px; }
+  .page-intro p { font-size: 14px; }
+  .section-kicker { font-size: 11.5px; }
+  .card { padding: 22px; border-radius: 16px; }
+  .card h2, .card h3 { font-size: 16px; }
+  .metrics-grid, .two-columns, .grid, .account-grid, .goals-grid { gap: 20px; }
+  .table-card, .two-columns, .grid, .coupon-chart-card, .ladder-card, .monthly-plan { margin-top: 20px; }
+  .card.metric > span, .metric-top > span:first-child { font-size: 13px; }
+  .metric > strong { font-size: 28px; }
+  .metric > strong small { font-size: 15px; }
+  .metric > p, .card-footnote { font-size: 13.5px; }
+  .big { font-size: 32px; }
+  .account-total { font-size: 32px; }
+  .account-kicker { font-size: 12px; }
+  .account-split span { font-size: 13px; }
+  .hero-value { font-size: clamp(40px, 3.2vw, 50px); }
+  .label { font-size: 13px; }
+  .table-explanation, .help-copy, .analytic-card > p, .coverage span, .mini-comparison, .account-context, .muted { font-size: 13.5px; }
+  .analytic-card h3 { font-size: 14px; }
+  .analytic-value { font-size: 30px; }
+  .analytic-value small { font-size: 14px; }
+  table { font-size: 13.5px; }
+  th { font-size: 11.5px; }
+  td { padding: 13px 12px; }
+  td strong { font-size: 14px; }
+  td span { font-size: 12px; }
+  .soft-badge, .count-badge { font-size: 12px; }
+  input, select, button { font-size: 13.5px; }
+  .text-link, .metric-link { font-size: 13px; }
+  .details-block summary, .analytic-card details summary, .help-details > summary { font-size: 13px; }
+  .details-block > p, .details-block details p, .analytic-card details p { font-size: 13px; }
+  .legend .row, .legend span, .legend b { font-size: 13px; }
+  .legend small { font-size: 12px; }
+  .chart-total span, .chart-baseline, .bar-cell > span, .chart-side > p, .average-note, .principal-return p { font-size: 12px; }
+  .principal-return strong { font-size: 13px; }
+  .fixture-note { font-size: 12px; }
+  .footer { font-size: 12px; }
+}
 """
 
 TAG_COLORS = {"Подушка": "#34d399", "Лестница": "#5b8def", "Акции": "#a78bfa",
@@ -2404,7 +2478,7 @@ def donut_svg(items, size=180):
             f'transform="rotate(-90 60 60)">'
             f'<title>{html_mod.escape(label)} — {fmt(val)} ₽ ({pct:.1f}%)</title></circle>')
         off += pct
-    return (f'<svg viewBox="0 0 120 120" width="{size}" height="{size}">'
+    return (f'<svg class="donut-svg" viewBox="0 0 120 120" width="{size}" height="{size}">'
             f'<circle r="45" cx="60" cy="60" fill="none" stroke="#21262d" '
             f'stroke-width="16"/>{"".join(parts)}</svg>')
 
@@ -2461,8 +2535,7 @@ def line_svg(points, width=640, height=170):
         f'<div class="chart-summary"><span>За период: <b>{total_delta:+,.0f} ₽ '
         f'({total_pct:+.1f}%)</b></span><span>Мин: {fmt(lo)} ₽</span>'
         f'<span>Макс: {fmt(hi)} ₽</span><span>Наведите курсор на график</span></div>'
-        f'<svg viewBox="0 0 {width} {height}" width="100%" '
-        f'style="max-width:{width}px">{"".join(grid)}'
+        f'<svg class="history-chart" viewBox="0 0 {width} {height}" width="100%">{"".join(grid)}'
         f'<polyline points="{pts}" fill="none" stroke="#5b8def" '
         f'stroke-width="2.4" stroke-linejoin="round"/>{dots}'
         f'<line class="chart-hover-line" x1="0" x2="0" y1="8" y2="{height - 18}" '
@@ -2474,6 +2547,45 @@ def line_svg(points, width=640, height=170):
         f'<text x="{width - 8}" y="{height - 2}" fill="#6e7681" '
         f'font-size="10" text-anchor="end">{html_mod.escape(last_label)}</text></svg>'
         f'<div class="chart-tooltip"></div></div>')
+
+
+def hero_sparkline_svg(points, width=640, height=180):
+    if len(points) < 2:
+        return '<div class="hero-placeholder">График появится после двух снимков в разные дни.</div>'
+    values = [float(value) for _, value in points]
+    lo, hi = min(values), max(values)
+    span = (hi - lo) or 1.0
+    left, right, top, bottom = 12, width - 12, 14, height - 30
+    coords = []
+    for idx, value in enumerate(values):
+        x = left + idx * (right - left) / (len(values) - 1)
+        y = bottom - (value - lo) / span * (bottom - top)
+        coords.append((x, y))
+    path = " ".join(f"{'M' if idx == 0 else 'L'}{x:.1f},{y:.1f}"
+                    for idx, (x, y) in enumerate(coords))
+    area = f"{path} L{right:.1f},{bottom:.1f} L{left:.1f},{bottom:.1f} Z"
+    last_x, last_y = coords[-1]
+
+    def short_label(value):
+        text = str(value)
+        return f"{text[8:10]}.{text[5:7]}.{text[:4]}" if len(text) >= 10 else text
+
+    return (
+        f'<svg class="hero-sparkline" viewBox="0 0 {width} {height}" role="img" '
+        f'aria-label="История стоимости портфеля"><defs>'
+        '<linearGradient id="hero-sparkline-fill" x1="0" y1="0" x2="0" y2="1">'
+        '<stop offset="0" stop-color="#6b97f0" stop-opacity=".28"/>'
+        '<stop offset="1" stop-color="#6b97f0" stop-opacity=".02"/>'
+        '</linearGradient></defs>'
+        f'<path d="{area}" fill="url(#hero-sparkline-fill)" stroke="none"/>'
+        f'<path d="{path}" fill="none" stroke="#6b97f0" stroke-width="2.5" '
+        'stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="5" fill="#161b22" '
+        'stroke="#6b97f0" stroke-width="2.5"/>'
+        f'<text x="{left}" y="{height - 6}" fill="#7f8b99" font-size="11">'
+        f'{html_mod.escape(short_label(points[0][0]))}</text>'
+        f'<text x="{right}" y="{height - 6}" fill="#7f8b99" font-size="11" '
+        f'text-anchor="end">{html_mod.escape(short_label(points[-1][0]))}</text></svg>')
 
 
 def benchmark_svg(result, width=760, height=220):
@@ -2524,9 +2636,8 @@ def benchmark_svg(result, width=760, height=220):
         f'data-chart="{chart_json}" data-width="{width}" data-height="{height}">'
         f'<div class="chart-summary"><span>Наведите курсор: дата, портфель, '
         f'IMOEX и разница появятся в подсказке</span></div>'
-        f'<svg viewBox="0 0 {width} {height}" width="100%" '
-        f'style="max-width:{width}px">{"".join(grid)}'
-        f'{line(p_vals, "#5b8def")}{line(b_vals, "#fbbf24")}'
+        f'<svg class="benchmark-chart" viewBox="0 0 {width} {height}" width="100%">'
+        f'{"".join(grid)}{line(p_vals, "#5b8def")}{line(b_vals, "#fbbf24")}'
         f'<line class="chart-hover-line" x1="0" x2="0" y1="8" y2="{height - 18}" '
         f'stroke="#8b949e" stroke-dasharray="3 3" style="display:none"/>'
         f'<circle class="chart-hover-p" cx="0" cy="0" r="5" fill="#161b22" '
@@ -2814,6 +2925,18 @@ function bindMenu() {
   if (closeButton) closeButton.onclick = () => closeMenu(true);
 }
 
+function applyUiScale(value, store=true) {
+  const allowed = ['1', '1.15', '1.25'];
+  const scale = allowed.includes(String(value)) ? String(value) : '1';
+  document.documentElement.style.setProperty('--ui-scale', scale);
+  document.querySelectorAll('[data-ui-scale]').forEach(button => {
+    const active = button.dataset.uiScale === scale;
+    button.classList.toggle('active', active);
+    button.setAttribute('aria-pressed', String(active));
+  });
+  if (store) localStorage.setItem('invest_ui_scale', scale);
+}
+
 function selectIISGroup(key, store=true) {
   const panels = Array.from(document.querySelectorAll('[data-iis-panel]'));
   if (!panels.length) return;
@@ -2849,6 +2972,7 @@ async function syncDom() {
     document.getElementById('app').innerHTML = nextApp.innerHTML;
     if (nextSidebar) document.getElementById('sidebar').innerHTML = nextSidebar.innerHTML;
     bindMenu();
+    applyUiScale(localStorage.getItem('invest_ui_scale') || '1', false);
     initInteractiveCharts();
     showSection(activeSection, false, false);
     selectIISGroup(localStorage.getItem('invest_iis_group') || 'all', false);
@@ -3178,6 +3302,7 @@ window.addEventListener('DOMContentLoaded', () => {
   window.addEventListener('resize', () => {
     if (!window.matchMedia('(max-width: 760px)').matches) closeMenu();
   });
+  applyUiScale(localStorage.getItem('invest_ui_scale') || '1', false);
   initInteractiveCharts();
   const hashSection = location.hash.slice(1);
   const initialSection = sectionTitles[hashSection] ? hashSection :
@@ -4846,7 +4971,7 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
     iis_pnl_html = pnl_badge(pnl_summary(
         [r for r in all_active_rows if position_is_iis(r["pos"], pf)]))
     hero_history = load_contour_history("all", pf)
-    hero_chart = line_svg(hero_history)
+    hero_chart = hero_sparkline_svg(hero_history)
     info = iis_info(iis_cfg, today)
     iis_accounts_count = len([a for a in (pf or {}).get("tinvest", {}).get("accounts", [])
                               if account_meta_is_iis(a)
@@ -4897,7 +5022,9 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
 <html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <link rel="icon" href="data:,">
-<title>Инвест-дашборд · {today:%d-%m-%Y}</title><style>{CSS}</style></head>
+<title>Инвест-дашборд · {today:%d-%m-%Y}</title>
+<script>try{{document.documentElement.style.setProperty('--ui-scale',localStorage.getItem('invest_ui_scale')||'1')}}catch(e){{document.documentElement.style.setProperty('--ui-scale','1')}}</script>
+<style>{CSS}</style></head>
 <body>
 <a class="skip-link" href="#content">К содержимому</a>
 <svg class="svg-defs" aria-hidden="true">
@@ -4942,6 +5069,10 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
   <div class="topbar-actions server-only"><span class="demo-badge">MOEX ISS · {datetime.datetime.now():%H:%M}</span>
     <select id="autoSelect" onchange="setAutoRefresh(parseInt(this.value,10))" title="Автообновление данных">
       <option value="0">Авто: выкл</option><option value="60">Авто: 1 мин</option><option value="300">Авто: 5 мин</option><option value="900">Авто: 15 мин</option></select>
+    <span class="scale-label">Масштаб:</span><div class="scale-control" role="group" aria-label="Масштаб интерфейса">
+      <button type="button" data-ui-scale="1" aria-pressed="true" onclick="applyUiScale('1')" title="Стандартный масштаб 100%">100%</button>
+      <button type="button" data-ui-scale="1.15" aria-pressed="false" onclick="applyUiScale('1.15')" title="Увеличенный масштаб 115%">115%</button>
+      <button type="button" data-ui-scale="1.25" aria-pressed="false" onclick="applyUiScale('1.25')" title="Крупный масштаб 125%">125%</button></div>
     <button class="button secondary refresh-button" onclick="refreshQuotes(this)"><svg><use href="#i-refresh"/></svg><span>Обновить данные</span></button>
     <button class="button secondary snapshot-button" onclick="saveSnapshot(this)"><svg><use href="#i-history"/></svg><span>Снимок в БД</span></button>
   </div>
@@ -4983,12 +5114,6 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
       <button class="button secondary small-button" onclick="updateCash()">Сохранить</button></div></article>
     <article class="card metric"><span>Доходность за 12 мес</span><strong>{main_performance_html}</strong><p>Пополнения не считаются прибылью.</p></article>
   </div>
-  <div class="two-columns structure-grid">
-    <article class="card"><div class="card-heading"><div><span class="section-kicker">Распределение</span><h3>Структура портфеля</h3></div></div><div class="allocation-wrap">
-      {donut_svg(class_items)}<div class="legend">{legend}</div></div></article>
-    <article class="card"><div class="card-heading"><div><span class="section-kicker">Контроль риска</span><h3>Сектора</h3></div></div>{sec_bars}</article>
-  </div>
-  <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Следующий шаг</span><h3>Базовые рекомендации</h3></div></div><ul class="rem">{advice_html}</ul></article>
   <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Только основной контур</span><h3>Позиции и результат</h3></div></div>{positions_table}
     <form class="inline-form server-only" onsubmit="addPos(event)">
       <input id="addQuery" placeholder="Тикер / ISIN (напр. SBER)" required>
@@ -4997,6 +5122,12 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
       <select id="addAccount"><option value="broker">Обычный счёт</option><option value="iis">Ручной ИИС</option></select>
       <input id="addNote" placeholder="Название (пусто = с MOEX)">
       <button type="submit" class="button primary">Добавить позицию</button></form></article>
+  <div class="two-columns structure-grid">
+    <article class="card"><div class="card-heading"><div><span class="section-kicker">Распределение</span><h3>Структура портфеля</h3></div></div><div class="allocation-wrap">
+      {donut_svg(class_items)}<div class="legend">{legend}</div></div></article>
+    <article class="card"><div class="card-heading"><div><span class="section-kicker">Контроль риска</span><h3>Сектора</h3></div></div>{sec_bars}</article>
+  </div>
+  <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Следующий шаг</span><h3>Базовые рекомендации</h3></div></div><ul class="rem">{advice_html}</ul></article>
   {candles_html}{fundamentals_html}
 </section>
 
@@ -5029,7 +5160,8 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
 <section class="page" id="page-history" data-title="История и настройки" hidden>
   <div class="page-intro"><div><span class="section-kicker">Данные, операции и параметры</span><h2>История и настройки</h2>
     <p>Результат основного контура, операции всех выбранных счетов и локальные данные.</p></div></div>
-  <div class="info-note">{history_note}</div>
+  <p class="muted">Сравнение учитывает только основной портфель и его пополнения.</p>
+  <details class="details-block"><summary>Как считается сравнение с индексом (подробности)</summary><p>{history_note}</p></details>
   {benchmark_html}
   {deals_html}
   <div class="card"><h2>История стоимости основного портфеля</h2>{history_html}{history_management}</div>
