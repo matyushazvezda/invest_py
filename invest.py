@@ -4082,9 +4082,9 @@ def _bond_data_notes(analysis):
             f'<ul class="rem" style="margin-top:8px">{items}</ul></details>')
 
 
-def _analysis_metric(label, value, note=""):
+def _analysis_metric(label, value, note="", value_class=""):
     return (f'<div class="analysis-metric"><div class="muted">{label}</div>'
-            f'<div class="analysis-value">{value}</div>'
+            f'<div class="analysis-value {value_class}">{value}</div>'
             + (f'<div class="muted">{note}</div>' if note else "") + '</div>')
 
 
@@ -4264,15 +4264,19 @@ def build_duration_card(analysis, total_portfolio):
         f"{weighted:.2f} года" if weighted is not None else "—",
         f"расчёт покрывает {coverage:.0%} стоимости облигаций")
     plus_one = scenarios.get(0.01)
+    plus_cls = "up" if plus_one is not None and plus_one >= 0 else "down"
     metrics += _analysis_metric(
         "Сценарий: доходности +1 п.п.",
         signed_money(plus_one) if plus_one is not None and items else "—",
-        "изменение цены только рассчитанных облигаций")
+        "изменение цены только рассчитанных облигаций",
+        plus_cls if plus_one is not None and items else "")
     impact = plus_one / total_portfolio * 100 if plus_one is not None and total_portfolio > 0 else None
+    impact_cls = "up" if impact is not None and impact >= 0 else "down"
     metrics += _analysis_metric(
         "Влияние на весь портфель",
         f"{impact:+.2f}%".replace('-', '−') if impact is not None and items else "—",
-        "акции, фонды и кэш в сценарии не меняются")
+        "акции, фонды и кэш в сценарии не меняются",
+        impact_cls if impact is not None and items else "")
     metrics += '</div>'
 
     if items:
@@ -4291,8 +4295,8 @@ def build_duration_card(analysis, total_portfolio):
             scenario_rows += (
                 f'<tr><td>{labels[shift]}</td>'
                 f'<td class="num {cls}"><b>{signed_money(delta)}</b></td>'
-                f'<td class="num">{bond_pct:+.2f}%</td>'
-                f'<td class="num">{portfolio_pct:+.2f}%</td></tr>')
+                f'<td class="num {cls}">{bond_pct:+.2f}%</td>'
+                f'<td class="num {cls}">{portfolio_pct:+.2f}%</td></tr>')
         scenario_table = (
             '<div class="muted scroll-hint">На телефоне проведите по таблице влево — '
             'справа есть ещё колонки.</div>'
@@ -4762,15 +4766,17 @@ def build_iis_account_panel(group, pf, today, bond_schedules, bond_schedule_erro
         period = dietz.get("period_days", dietz["days"])
         period_note = "12 месяцев" if dietz.get("full_period") else f"доступный период: {period} дн."
         dietz_value = f'{dietz["portfolio_total"]:+.2f}%'
+        dietz_cls = "positive" if dietz["portfolio_total"] >= 0 else "negative"
         dietz_note = (f'Modified Dietz за {period_note}. Пополнения и выводы учтены как потоки, '
                       'а не как прибыль.')
     else:
         dietz_value = "—"
+        dietz_cls = ""
         dietz_note = dietz.get("reason", "Недостаточно снимков")
     dietz_html = (
         '<article class="card analytic-card"><div class="analytic-icon green-bg-soft"><svg><use href="#i-history"/></svg></div>'
         '<span class="section-kicker">Фактический результат</span>'
-        f'<div class="analytic-value">{dietz_value}</div><h3>Фактическая доходность за 12 мес</h3>'
+        f'<div class="analytic-value {dietz_cls}">{dietz_value}</div><h3>Фактическая доходность за 12 мес</h3>'
         f'<p>{html_mod.escape(dietz_note)}</p><details><summary>Как пользоваться</summary><p>'
         'Показатель учитывает снимки стоимости и денежные потоки этого ИИС. Если истории меньше '
         'года, указан фактически доступный срок. Пополнение счёта не увеличивает доходность.'
@@ -5310,9 +5316,20 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
                 f'не докупать, разбавлять другими покупками.</div>')
 
     main_performance = modified_dietz_for_history(history, main_profile["flows"], today=today)
-    main_performance_html = (
-        f'{main_performance["portfolio_total"]:+.2f}%' if main_performance.get("ok") else "—")
+    if main_performance.get("ok"):
+        performance = main_performance["portfolio_total"]
+        performance_cls = "positive" if performance >= 0 else "negative"
+        main_performance_html = (f'<span class="{performance_cls}">'
+                                 f'{performance:+.2f}%</span>')
+    else:
+        main_performance_html = "—"
     main_paper = total - cash
+    main_dividends = [d for d in dividends or [] if not position_is_iis(
+        {"account": d.get("account", "broker"), "is_iis": d.get("is_iis")}, pf)]
+    main_bond_analysis = build_bond_analysis(
+        active_rows, bond_schedules or {}, bond_schedule_errors or {}, main_dividends, today)
+    main_duration = main_bond_analysis.get("weighted_duration")
+    main_duration_html = f"{main_duration:.2f} года" if main_duration is not None else "—"
     history_note = (
         'Сравнение построено по единому основному контуру из run_items: старые позиции ИИС '
         'исключены задним числом, поэтому на дате перехода нет искусственного обвала. '
@@ -5467,6 +5484,12 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
       <div class="inline-form server-only"><input id="cashInput" type="number" step="any" min="0" value="{cash:.0f}">
       <button class="button secondary small-button" onclick="updateCash()">Сохранить</button></div></article>
     <article class="card metric"><span>Доходность за 12 мес</span><strong>{main_performance_html}</strong><p>Пополнения не считаются прибылью.</p></article>
+    <article class="card metric"><span>Дюрация облигаций</span><strong>{main_duration_html}</strong><p>Чувствительность облигаций основного контура к изменению ставки.</p></article>
+  </div>
+  <div class="two-columns structure-grid">
+    <article class="card"><div class="card-heading"><div><span class="section-kicker">Распределение</span><h3>Структура портфеля</h3></div></div><div class="allocation-wrap">
+      {donut_svg(class_items)}<div class="legend">{legend}</div></div></article>
+    <article class="card"><div class="card-heading"><div><span class="section-kicker">Контроль риска</span><h3>Сектора</h3></div></div>{sec_bars}</article>
   </div>
   <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Только основной контур</span><h3>Позиции и результат</h3></div></div>{positions_table}
     <form class="inline-form server-only" onsubmit="addPos(event)">
@@ -5476,11 +5499,6 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
       <select id="addAccount"><option value="broker">Обычный счёт</option><option value="iis">Ручной ИИС</option></select>
       <input id="addNote" placeholder="Название (пусто = с MOEX)">
       <button type="submit" class="button primary">Добавить позицию</button></form></article>
-  <div class="two-columns structure-grid">
-    <article class="card"><div class="card-heading"><div><span class="section-kicker">Распределение</span><h3>Структура портфеля</h3></div></div><div class="allocation-wrap">
-      {donut_svg(class_items)}<div class="legend">{legend}</div></div></article>
-    <article class="card"><div class="card-heading"><div><span class="section-kicker">Контроль риска</span><h3>Сектора</h3></div></div>{sec_bars}</article>
-  </div>
   <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Следующий шаг</span><h3>Базовые рекомендации</h3></div></div><ul class="rem">{advice_html}</ul></article>
   {candles_html}{fundamentals_html}
 </section>
@@ -5984,6 +6002,18 @@ def tinvest_cached_payments(pf, account_keys=None):
     return result
 
 
+def _tinvest_average_price(raw, kind):
+    if kind == "bond":
+        avg_pct = _money(raw.get("averagePositionPricePt"))
+        if avg_pct > 0:
+            return {"avg_price_pct": round(avg_pct, 6)}
+    for field in ("averagePositionPrice", "averagePositionPriceFifo"):
+        avg = _money(raw.get(field))
+        if avg > 0:
+            return {"avg_price": round(avg, 4), "avg_price_source": field}
+    return {}
+
+
 def tinvest_sync(pf, token=None):
     """Синхронизирует каждый выбранный счёт независимо от остальных."""
     cfg = pf.setdefault("tinvest", {})
@@ -6049,14 +6079,7 @@ def tinvest_sync(pf, token=None):
                 "tinvest_uid": raw.get("instrumentUid", ""),
                 "tinvest_figi": ins.get("figi", ""),
             }
-            if ins["kind"] == "stock":
-                avg = _money(raw.get("averagePositionPrice"))
-                if avg > 0:
-                    item["avg_price"] = round(avg, 4)
-            else:
-                avg_pct = _money(raw.get("averagePositionPricePt"))
-                if avg_pct > 0:
-                    item["avg_price_pct"] = round(avg_pct, 6)
+            item.update(_tinvest_average_price(raw, ins["kind"]))
             donor = average_donors.get(_position_query_key(item))
             if donor:
                 for field in ("avg_price", "avg_price_pct"):

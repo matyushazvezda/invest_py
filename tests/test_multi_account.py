@@ -174,6 +174,23 @@ class MultiAccountSyncTest(unittest.TestCase):
         self.assertTrue(any(p.get("account") == "iis" and p.get("source") != "tinvest"
                             for p in pf["positions"]))
 
+    def test_bond_average_price_falls_back_to_rubles(self):
+        preferred = invest._tinvest_average_price({
+            "averagePositionPricePt": money(99),
+            "averagePositionPrice": money(1000),
+        }, "bond")
+        self.assertEqual(preferred, {"avg_price_pct": 99})
+        fallback = invest._tinvest_average_price({
+            "averagePositionPrice": money(950),
+        }, "bond")
+        self.assertEqual(fallback["avg_price"], 950)
+        self.assertEqual(fallback["avg_price_source"], "averagePositionPrice")
+        fifo = invest._tinvest_average_price({
+            "averagePositionPriceFifo": money(900),
+        }, "bond")
+        self.assertEqual(fifo["avg_price"], 900)
+        self.assertEqual(invest._tinvest_average_price({}, "bond"), {})
+
     def test_payment_history_filters_paginates_and_uses_cache(self):
         pf, api = fixture_portfolio()
         pf["tinvest"]["selected_account_ids"] = ["iis-3"]
@@ -307,6 +324,21 @@ class GoalAndChartTest(unittest.TestCase):
         self.assertIn('viewBox="0 0 1200 260"', html)
         self.assertIn('text-anchor="start">20.11</text>', html)
         self.assertIn('text-anchor="end">27.12</text>', html)
+
+    def test_duration_scenarios_color_all_signed_values(self):
+        item = {"secid": "BOND", "name": "Облигация", "value": 100,
+                "yield": 0.1, "macaulay": 3.2, "modified": 3.1,
+                "scenarios": {-0.01: 1, 0.01: -2, 0.02: -4}}
+        analysis = {"duration_items": [item], "covered": 100, "bond_value": 100,
+                    "weighted_duration": 3.1, "duration_skipped": [],
+                    "scenarios": [{"shift": -0.01, "delta": 1},
+                                  {"shift": 0.01, "delta": -2},
+                                  {"shift": 0.02, "delta": -4}]}
+        html = invest.build_duration_card(analysis, 100)
+        self.assertIn('class="analysis-value down">−2 ₽</div>', html)
+        self.assertIn('class="analysis-value down">−2.00%</div>', html)
+        self.assertIn('<td class="num down">-2.00%</td>', html)
+        self.assertIn('<td class="num up">+1.00%</td>', html)
 
     def test_goal_defaults_and_flow_average_are_contour_aware(self):
         pf = {
@@ -466,7 +498,7 @@ class DashboardSectionsTest(unittest.TestCase):
         self.assertIn("нет данных о потоках", html)
         self.assertIn('class="model-note"', html)
         self.assertIn("applyUiScale(localStorage.getItem('invest_ui_scale')", html)
-        self.assertLess(html.index("Позиции и результат"), html.index("Структура портфеля"))
+        self.assertLess(html.index("Структура портфеля"), html.index("Позиции и результат"))
         self.assertNotIn('class="section-nav"', html)
         self.assertNotIn("https://cdn", html)
         self.assertNotIn("<script src=", html)
