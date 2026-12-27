@@ -2467,6 +2467,55 @@ dialog { margin: auto; }
   .fixture-note { font-size: 12px; }
   .footer { font-size: 12px; }
 }
+
+.chart-tooltip { max-width: min(300px, calc(100% - 16px)); white-space: normal; font-size: 13px; line-height: 1.5; }
+@media (min-width: 761px) {
+  body { font-size: 16px; }
+  .brand strong { font-size: 19px; }
+  .brand small { font-size: 13px; }
+  .nav-link { font-size: 15.5px; }
+  .sidebar-bottom > p { font-size: 13px; }
+  .discipline-note strong { font-size: 13px; }
+  .discipline-note small { font-size: 12px; }
+  .topbar h1 { font-size: 26px; }
+  .eyebrow { font-size: 14px; }
+  .topbar-actions .button, input, select, button { font-size: 14.5px; }
+  .scale-control button, .scale-label { font-size: 13px; }
+  .page-intro h2 { font-size: 30px; }
+  .page-intro p { font-size: 15px; }
+  .section-kicker { font-size: 12.5px; }
+  .card h2, .card h3 { font-size: 17px; }
+  .card.metric > span, .metric-top > span:first-child { font-size: 14px; }
+  .metric > strong { font-size: 30px; }
+  .metric > strong small { font-size: 16px; }
+  .metric > p, .card-footnote { font-size: 14.5px; }
+  .big, .account-total { font-size: 34px; }
+  .account-kicker { font-size: 13px; }
+  .account-split span { font-size: 14px; }
+  .hero-value { font-size: clamp(44px, 3.2vw, 54px); }
+  .label { font-size: 14px; }
+  .table-explanation, .help-copy, .analytic-card > p, .coverage span, .mini-comparison, .account-context, .muted { font-size: 14.5px; }
+  .analytic-card h3 { font-size: 15px; }
+  .analytic-value small { font-size: 15px; }
+  table { font-size: 14.5px; }
+  th { font-size: 12.5px; }
+  td strong { font-size: 15px; }
+  td span { font-size: 13px; }
+  .soft-badge, .count-badge { font-size: 13px; }
+  .text-link, .metric-link { font-size: 14px; }
+  .details-block summary, .analytic-card details summary, .help-details > summary { font-size: 14px; }
+  .details-block > p, .details-block details p, .analytic-card details p { font-size: 14px; }
+  .legend .row, .legend span, .legend b { font-size: 14px; }
+  .legend small { font-size: 13px; }
+  .chart-total span, .chart-baseline, .bar-cell > span, .chart-side > p, .average-note, .principal-return p { font-size: 13px; }
+  .principal-return strong { font-size: 14px; }
+  .fixture-note, .footer { font-size: 13px; }
+  .chart-summary { font-size: 14px; }
+  .chart-hint { font-size: 13px; }
+  .chart-wrap svg text, .hero-chart svg text { font-size: 13px !important; }
+  .goal-dates span, .goal-dates small, .goal-insight, .model-note p, .goal-actions button { font-size: 13px; }
+  .goal-dates strong { font-size: 14px; }
+}
 """
 
 TAG_COLORS = {"Подушка": "#34d399", "Лестница": "#5b8def", "Акции": "#a78bfa",
@@ -3392,9 +3441,17 @@ function initInteractiveCharts() {
           `Разница: ${chartSigned(p.p - p.b, ' п.п.')}`;
       }
       tooltip.style.display = 'block';
-      const tw = tooltip.offsetWidth, th = tooltip.offsetHeight;
-      tooltip.style.left = Math.max(4, Math.min(px + 12, rect.width - tw - 4)) + 'px';
-      tooltip.style.top = Math.max(4, Math.min(py - th - 10, rect.height - th - 4)) + 'px';
+      const uiScale = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ui-scale')) || 1;
+      const tooltipRect = tooltip.getBoundingClientRect();
+      const tw = tooltipRect.width / uiScale, th = tooltipRect.height / uiScale;
+      const gap = 12;
+      const pointX = px / uiScale, pointY = py / uiScale;
+      const chartWidth = rect.width / uiScale, chartHeight = rect.height / uiScale;
+      const onLeft = px > rect.width * 0.65;
+      let tooltipLeft = onLeft ? pointX - tw - gap : pointX + gap;
+      tooltipLeft = Math.max(gap, Math.min(tooltipLeft, chartWidth - tw - gap));
+      tooltip.style.left = tooltipLeft + 'px';
+      tooltip.style.top = Math.max(4, Math.min(pointY - th - 10, chartHeight - th - 4)) + 'px';
     }
     function hide() {
       tooltip.style.display = 'none';
