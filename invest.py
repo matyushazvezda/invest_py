@@ -2321,10 +2321,11 @@ ul.rem li::before { content: "• "; color: var(--blue); font-weight: 700; }
 .chart-wrap { position: relative; min-height: 80px; }
 .chart-wrap svg { display: block; max-width: 100%; cursor: crosshair; touch-action: none; }
 .chart-tooltip { position: absolute; z-index: 8; pointer-events: none; display: none; max-width: 260px; padding: 8px 10px; border: 1px solid #484f58; border-radius: 9px; background: #0d1117f2; box-shadow: 0 6px 18px #0008; font-size: 11px; line-height: 1.5; white-space: nowrap; }
-.chart-summary { display: flex; gap: 14px; flex-wrap: wrap; margin: 0 0 6px; color: var(--muted); font-size: 11px; }
-.hero-chart .chart-summary, .hero-chart .chart-wrap > svg text { display: none; }
-.hero-chart .chart-wrap { min-height: 145px; }
-.hero-chart .chart-wrap > svg { width: 100%; height: 150px; }
+.chart-summary { display: flex; gap: 14px; flex-wrap: wrap; align-items: baseline; margin: 0 0 8px; color: var(--muted); font-size: 13px; }
+.chart-hint { margin-left: auto; color: var(--muted); font-size: 12px; }
+.chart-wrap svg text, .hero-chart svg text { stroke: none !important; font-family: inherit; font-weight: 400; font-size: 12px !important; }
+.hero-chart .chart-wrap { min-height: 220px; }
+.hero-chart .chart-wrap > svg { width: 100%; height: 220px; }
 .hero-chart .chart-wrap > p { display: grid; min-height: 145px; place-items: center; text-align: center; }
 .donut-seg { transition: stroke-width .15s, opacity .15s; cursor: pointer; }
 .donut-seg:hover { stroke-width: 20; opacity: .88; }
@@ -2392,11 +2393,19 @@ ul.rem li::before { content: "• "; color: var(--blue); font-weight: 700; }
 .scale-control button { min-height: 30px; padding: 4px 8px; border: 0; background: transparent; color: var(--muted); font-size: 12px; }
 .scale-control button.active { border-radius: 7px; background: #263b58; color: #dbe9ff; }
 .scale-label { color: var(--muted); font-size: 12px; white-space: nowrap; }
+dialog { margin: auto; }
+.goal-menu { position: relative; }
+.goal-actions { position: absolute; z-index: 20; top: 36px; right: 0; min-width: 150px; padding: 5px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface-raised); box-shadow: 0 12px 30px #0008; }
+.goal-actions button { display: block; width: 100%; padding: 8px 9px; border: 0; background: transparent; color: var(--text-soft); text-align: left; font-size: 12px; }
+.goal-actions button:hover { background: #263447; }
+.plan-total-summary { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; margin-bottom: 16px; padding: 11px 13px; border: 1px solid var(--border-soft); border-radius: 10px; background: #131a23; color: var(--muted); font-size: 13px; }
+.plan-total-summary label { display: flex; align-items: center; gap: 7px; }
+.plan-total-summary input { width: 72px; padding: 5px 7px; }
 .topbar, .page, .fixture-note, .footer { zoom: var(--ui-scale); width: calc(100% / var(--ui-scale)); max-width: calc(1840px / var(--ui-scale)); }
 .donut-svg { width: 190px; height: 190px; flex: none; }
 .history-chart { display: block; width: 100%; height: auto; min-height: 170px; }
 .hero-chart { width: 100%; min-width: 0; }
-.hero-chart svg.hero-sparkline { display: block; width: 100%; height: 180px; }
+.hero-chart svg.hero-sparkline { display: block; width: 100%; height: 240px; }
 .hero-placeholder { display: grid; min-height: 180px; place-items: center; color: var(--muted); font-size: 13px; text-align: center; }
 
 @media (min-width: 761px) {
@@ -2423,6 +2432,8 @@ ul.rem li::before { content: "• "; color: var(--blue); font-weight: 700; }
   .section-kicker { font-size: 11.5px; }
   .card { padding: 22px; border-radius: 16px; }
   .card h2, .card h3 { font-size: 16px; }
+  .goal-card h3 { font-size: 22px; }
+  .simple-checklist li { font-size: 13px; }
   .metrics-grid, .two-columns, .grid, .account-grid, .goals-grid { gap: 20px; }
   .table-card, .two-columns, .grid, .coupon-chart-card, .ladder-card, .monthly-plan { margin-top: 20px; }
   .card.metric > span, .metric-top > span:first-child { font-size: 13px; }
@@ -2483,30 +2494,53 @@ def donut_svg(items, size=180):
             f'stroke-width="16"/>{"".join(parts)}</svg>')
 
 
-def line_svg(points, width=640, height=170):
+def nice_grid_values(lo, hi):
+    import math
+    if hi <= lo:
+        return [lo]
+    raw = (hi - lo) / 3
+    magnitude = 10 ** math.floor(math.log10(raw))
+    step = 10 * magnitude
+    for multiplier in (1, 2, 2.5, 5, 10):
+        candidate = multiplier * magnitude
+        if candidate >= raw:
+            step = candidate
+            break
+    first = math.ceil(lo / step) * step
+    last = math.floor(hi / step) * step
+    values = []
+    value = first
+    while value <= last + step * 0.001 and len(values) < 4:
+        values.append(value)
+        value += step
+    return values or [lo, hi]
+
+
+def line_svg(points, width=1200, height=260):
     if len(points) < 2:
         return ('<p class="muted">График истории появится после второго '
                 'снимка в базе.</p>')
-    vals = [v for _, v in points]
+    vals = [float(v) for _, v in points]
     lo, hi = min(vals), max(vals)
     span = (hi - lo) or 1
-    pad = 40
+    left, right, top, bottom = 76, 18, 18, 42
+    plot_right = width - right
+    plot_bottom = height - bottom
     n = len(points)
 
     def xy(i, v):
-        x = pad + i * (width - 2 * pad) / max(n - 1, 1)
-        y = height - pad + 12 - (v - lo) / span * (height - 2 * pad)
+        x = left + i * (plot_right - left) / max(n - 1, 1)
+        y = top + (hi - v) / span * (plot_bottom - top)
         return x, y
 
     grid = []
-    for k in range(4):
-        v = lo + span * k / 3
-        y = height - pad + 12 - (v - lo) / span * (height - 2 * pad)
+    for value in nice_grid_values(lo, hi):
+        _, y = xy(0, value)
         grid.append(
-            f'<line x1="{pad}" x2="{width - 8}" y1="{y:.1f}" y2="{y:.1f}" '
-            f'stroke="#21262d" stroke-dasharray="3 4"/>'
-            f'<text x="2" y="{y + 3:.1f}" fill="#6e7681" font-size="9">'
-            f'{v / 1000:,.0f}k</text>')
+            f'<line x1="{left}" x2="{plot_right}" y1="{y:.1f}" y2="{y:.1f}" '
+            'stroke="#30363d" stroke-dasharray="3 5"/>'
+            f'<text x="4" y="{y + 4:.1f}" fill="#8b98a8" font-size="12" text-anchor="start">'
+            f'{fmt(value)} ₽</text>')
 
     data = []
     for i, (label, v) in enumerate(points):
@@ -2517,75 +2551,105 @@ def line_svg(points, width=640, height=170):
                      "value": round(v, 2), "delta": round(delta, 2),
                      "deltaPct": delta_pct})
     pts = " ".join(f"{p['x']:.1f},{p['y']:.1f}" for p in data)
-    dots = "".join(
-        f'<circle cx="{p["x"]:.1f}" cy="{p["y"]:.1f}" r="3.4" fill="#5b8def"/>'
-        for p in data)
     total_delta = vals[-1] - vals[0]
     total_pct = total_delta / vals[0] * 100 if vals[0] else 0.0
-    def short_label(label):
-        if len(label) >= 10 and label[4] == "-" and label[7] == "-":
-            return f"{label[8:10]}.{label[5:7]}"
-        return label
-    first_label = short_label(points[0][0])
-    last_label = short_label(points[-1][0])
+    delta_cls = "up" if total_delta >= 0 else "down"
+    first_label = str(points[0][0])[8:10] + "." + str(points[0][0])[5:7] \
+        if len(str(points[0][0])) >= 10 else str(points[0][0])
+    last_label = str(points[-1][0])[8:10] + "." + str(points[-1][0])[5:7] \
+        if len(str(points[-1][0])) >= 10 else str(points[-1][0])
     chart_json = html_mod.escape(json.dumps(data, ensure_ascii=False), quote=True)
     return (
         f'<div class="chart-wrap interactive-chart" data-kind="history" '
         f'data-chart="{chart_json}" data-width="{width}" data-height="{height}">'
-        f'<div class="chart-summary"><span>За период: <b>{total_delta:+,.0f} ₽ '
-        f'({total_pct:+.1f}%)</b></span><span>Мин: {fmt(lo)} ₽</span>'
-        f'<span>Макс: {fmt(hi)} ₽</span><span>Наведите курсор на график</span></div>'
-        f'<svg class="history-chart" viewBox="0 0 {width} {height}" width="100%">{"".join(grid)}'
-        f'<polyline points="{pts}" fill="none" stroke="#5b8def" '
-        f'stroke-width="2.4" stroke-linejoin="round"/>{dots}'
-        f'<line class="chart-hover-line" x1="0" x2="0" y1="8" y2="{height - 18}" '
-        f'stroke="#8b949e" stroke-dasharray="3 3" style="display:none"/>'
-        f'<circle class="chart-hover-dot" cx="0" cy="0" r="5" fill="none" '
-        f'stroke="#e6edf3" stroke-width="2" style="display:none"/>'
-        f'<text x="{pad}" y="{height - 2}" fill="#6e7681" font-size="10">'
+        f'<div class="chart-summary"><span>За период: <b class="{delta_cls}">'
+        f'{signed_ru(total_delta)} ₽ ({signed_ru(total_pct, 1)}%)</b></span>'
+        f'<span>Мин: {fmt(lo)} ₽</span><span>Макс: {fmt(hi)} ₽</span>'
+        '<span class="chart-hint">Наведите курсор на график</span></div>'
+        f'<svg class="history-chart" viewBox="0 0 {width} {height}" width="100%">'
+        f'{"".join(grid)}<polyline points="{pts}" fill="none" stroke="#6b97f0" '
+        'stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<line class="chart-hover-line" x1="0" x2="0" y1="8" y2="{plot_bottom}" '
+        'stroke="#8b949e" stroke-dasharray="3 3" style="display:none"/>'
+        '<circle class="chart-hover-dot" cx="0" cy="0" r="5" fill="#161b22" '
+        'stroke="#e6edf3" stroke-width="2" style="display:none"/>'
+        f'<text x="{left}" y="{height - 7}" fill="#8b98a8" font-size="12" text-anchor="start">'
         f'{html_mod.escape(first_label)}</text>'
-        f'<text x="{width - 8}" y="{height - 2}" fill="#6e7681" '
-        f'font-size="10" text-anchor="end">{html_mod.escape(last_label)}</text></svg>'
-        f'<div class="chart-tooltip"></div></div>')
+        f'<text x="{plot_right}" y="{height - 7}" fill="#8b98a8" font-size="12" '
+        f'text-anchor="end">{html_mod.escape(last_label)}</text></svg>'
+        '<div class="chart-tooltip"></div></div>')
 
 
-def hero_sparkline_svg(points, width=640, height=180):
+def hero_sparkline_svg(points, width=900, height=240):
     if len(points) < 2:
         return '<div class="hero-placeholder">График появится после двух снимков в разные дни.</div>'
     values = [float(value) for _, value in points]
     lo, hi = min(values), max(values)
     span = (hi - lo) or 1.0
-    left, right, top, bottom = 12, width - 12, 14, height - 30
-    coords = []
-    for idx, value in enumerate(values):
-        x = left + idx * (right - left) / (len(values) - 1)
-        y = bottom - (value - lo) / span * (bottom - top)
-        coords.append((x, y))
+    left, right, top, bottom = 76, 14, 18, 42
+    plot_right, plot_bottom = width - right, height - bottom
+
+    def xy(idx, value):
+        x = left + idx * (plot_right - left) / (len(values) - 1)
+        y = top + (hi - value) / span * (plot_bottom - top)
+        return x, y
+
+    def short_money(value):
+        if abs(value) >= 1000:
+            return f"{value / 1000:.1f} тыс. ₽".replace(".", ",")
+        return f"{fmt(value)} ₽"
+
+    grid = []
+    for value, label in ((hi, "Макс"), (lo, "Мин")):
+        _, y = xy(0, value)
+        label_y = y - 7 if value == hi else y + 15
+        grid.append(
+            f'<line x1="{left}" x2="{plot_right}" y1="{y:.1f}" y2="{y:.1f}" '
+            'stroke="#3a4654" stroke-dasharray="3 5"/>'
+            f'<text x="4" y="{label_y:.1f}" fill="#8b98a8" font-size="12" text-anchor="start">'
+            f'{label}: {html_mod.escape(short_money(value))}</text>')
+
+    coords = [xy(idx, value) for idx, value in enumerate(values)]
     path = " ".join(f"{'M' if idx == 0 else 'L'}{x:.1f},{y:.1f}"
                     for idx, (x, y) in enumerate(coords))
-    area = f"{path} L{right:.1f},{bottom:.1f} L{left:.1f},{bottom:.1f} Z"
+    area = f"{path} L{plot_right:.1f},{plot_bottom:.1f} L{left:.1f},{plot_bottom:.1f} Z"
     last_x, last_y = coords[-1]
 
-    def short_label(value):
+    def full_date(value):
         text = str(value)
         return f"{text[8:10]}.{text[5:7]}.{text[:4]}" if len(text) >= 10 else text
 
+    data = []
+    for idx, ((label, value), (x, y)) in enumerate(zip(points, coords)):
+        previous = values[idx - 1] if idx else 0.0
+        delta = value - previous if idx else 0.0
+        data.append({"x": round(x, 2), "y": round(y, 2), "label": label,
+                     "value": round(value, 2), "delta": round(delta, 2),
+                     "deltaPct": delta / previous * 100 if previous else None})
+    chart_json = html_mod.escape(json.dumps(data, ensure_ascii=False), quote=True)
     return (
+        f'<div class="chart-wrap interactive-chart hero-interactive" data-kind="history" '
+        f'data-chart="{chart_json}" data-width="{width}" data-height="{height}">'
         f'<svg class="hero-sparkline" viewBox="0 0 {width} {height}" role="img" '
-        f'aria-label="История стоимости портфеля"><defs>'
+        'aria-label="История стоимости всех счетов"><defs>'
         '<linearGradient id="hero-sparkline-fill" x1="0" y1="0" x2="0" y2="1">'
         '<stop offset="0" stop-color="#6b97f0" stop-opacity=".28"/>'
         '<stop offset="1" stop-color="#6b97f0" stop-opacity=".02"/>'
         '</linearGradient></defs>'
-        f'<path d="{area}" fill="url(#hero-sparkline-fill)" stroke="none"/>'
+        f'{"".join(grid)}<path d="{area}" fill="url(#hero-sparkline-fill)" stroke="none"/>'
         f'<path d="{path}" fill="none" stroke="#6b97f0" stroke-width="2.5" '
         'stroke-linecap="round" stroke-linejoin="round"/>'
         f'<circle cx="{last_x:.1f}" cy="{last_y:.1f}" r="5" fill="#161b22" '
         'stroke="#6b97f0" stroke-width="2.5"/>'
-        f'<text x="{left}" y="{height - 6}" fill="#7f8b99" font-size="11">'
-        f'{html_mod.escape(short_label(points[0][0]))}</text>'
-        f'<text x="{right}" y="{height - 6}" fill="#7f8b99" font-size="11" '
-        f'text-anchor="end">{html_mod.escape(short_label(points[-1][0]))}</text></svg>')
+        f'<line class="chart-hover-line" x1="0" x2="0" y1="8" y2="{plot_bottom}" '
+        'stroke="#8b949e" stroke-dasharray="3 3" style="display:none"/>'
+        '<circle class="chart-hover-dot" cx="0" cy="0" r="5" fill="#161b22" '
+        'stroke="#e6edf3" stroke-width="2" style="display:none"/>'
+        f'<text x="{left}" y="{height - 7}" fill="#8b98a8" font-size="12" text-anchor="start">'
+        f'{html_mod.escape(full_date(points[0][0]))}</text>'
+        f'<text x="{plot_right}" y="{height - 7}" fill="#8b98a8" font-size="12" '
+        f'text-anchor="end">{html_mod.escape(full_date(points[-1][0]))}</text></svg>'
+        '<div class="chart-tooltip"></div></div>')
 
 
 def benchmark_svg(result, width=760, height=220):
@@ -3189,6 +3253,78 @@ function addPos(e) {
   }
   apiCall('/api/portfolio', {action: 'add', query, qty, avg_price, account, note});
 }
+
+function goalDataById(id) {
+  const el = document.getElementById('goalData');
+  if (!el) return [];
+  try { return JSON.parse(el.textContent); } catch (e) { return []; }
+}
+
+function updateGoalType() {
+  const type = document.getElementById('goal-type').value;
+  const current = document.getElementById('goal-current');
+  current.disabled = type !== 'accumulation';
+  document.getElementById('goal-rate').disabled = type === 'cushion';
+}
+
+function openGoalForm(id) {
+  if (!isServer) return toast('Запустите скрипт с сервером, чтобы сохранить цель', true);
+  const goals = goalDataById();
+  const goal = goals.find(item => item.id === id) || {
+    id: '', name: '', type: 'accumulation', category: 'Личная цель',
+    current: 0, target: 300000, monthly: 10000, rate: 10
+  };
+  document.getElementById('goal-id').value = goal.id;
+  document.getElementById('goal-name').value = goal.name;
+  document.getElementById('goal-type').value = goal.type;
+  document.getElementById('goal-current').value = goal.current;
+  document.getElementById('goal-target').value = goal.target;
+  document.getElementById('goal-monthly').value = goal.monthly;
+  document.getElementById('goal-rate').value = goal.rate;
+  document.getElementById('goal-dialog-title').textContent = goal.id ? 'Изменить цель' : 'Новая цель';
+  updateGoalType();
+  document.getElementById('goal-dialog').showModal();
+}
+
+function closeGoalForm() {
+  document.getElementById('goal-dialog').close();
+}
+
+function toggleGoalMenu(id) {
+  const menu = document.getElementById(`goal-actions-${id}`);
+  if (!menu) return;
+  document.querySelectorAll('.goal-actions').forEach(item => {
+    if (item !== menu) item.hidden = true;
+  });
+  menu.hidden = !menu.hidden;
+}
+
+function saveGoal(event) {
+  event.preventDefault();
+  const payload = {
+    action: 'goal_save', id: document.getElementById('goal-id').value,
+    name: document.getElementById('goal-name').value.trim(),
+    type: document.getElementById('goal-type').value,
+    current: parseFloat(document.getElementById('goal-current').value) || 0,
+    target: parseFloat(document.getElementById('goal-target').value),
+    monthly: parseFloat(document.getElementById('goal-monthly').value) || 0,
+    rate: parseFloat(document.getElementById('goal-rate').value) || 0
+  };
+  if (!payload.name || !(payload.target > 0)) return toast('Укажите название и сумму цели', true);
+  closeGoalForm();
+  apiCall('/api/portfolio', payload);
+}
+
+function deleteGoal(id) {
+  if (!confirm('Удалить эту цель? История портфеля и снимки не изменятся.')) return;
+  apiCall('/api/portfolio', {action: 'goal_delete', id});
+}
+
+document.addEventListener('click', event => {
+  if (!event.target.closest('.goal-menu')) {
+    document.querySelectorAll('.goal-actions').forEach(menu => { menu.hidden = true; });
+  }
+});
 
 function chartMoney(v) {
   return new Intl.NumberFormat('ru-RU', {maximumFractionDigits: 0}).format(v) + ' ₽';
@@ -4697,6 +4833,165 @@ def build_iis_section(rows, pf, today, bond_schedules, bond_schedule_errors, div
         f'{legacy_iis_card}</details>')
 
 
+MONTHS_RU = ["январь", "февраль", "март", "апрель", "май", "июнь",
+             "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"]
+
+
+def goal_settings(pf, liquid=0.0, passive_monthly=0.0, cushion_target=None):
+    if cushion_target is None:
+        cushion_target = profile_settings(pf).get("cushion_target", CUSHION_TARGET)
+    defaults = [
+        {"id": "machine", "name": "Машина", "type": "accumulation",
+         "category": "Крупная покупка", "target": 700000.0, "current": 0.0,
+         "monthly": 20000.0, "rate": 10.0},
+        {"id": "cushion", "name": "Подушка", "type": "cushion",
+         "category": "Финансовая безопасность", "target": float(cushion_target),
+         "current": float(liquid), "monthly": 1500.0, "rate": 0.0},
+        {"id": "income", "name": "Пассивный доход", "type": "income",
+         "category": "Долгосрочная цель", "target": 25000.0,
+         "current": float(passive_monthly), "monthly": 45000.0, "rate": 10.0},
+    ]
+    if "goals" not in (pf or {}):
+        return defaults
+    custom = []
+    for raw in (pf or {}).get("goals") or []:
+        if not isinstance(raw, dict):
+            continue
+        item = dict(raw)
+        if item.get("type") == "cushion":
+            item["current"] = float(liquid)
+            item["target"] = float(cushion_target)
+        elif item.get("type") == "income":
+            item["current"] = float(passive_monthly)
+        custom.append(item)
+    return custom
+
+
+def average_contour_flow(pf, contour, today):
+    cutoff = (today - datetime.timedelta(days=92)).isoformat()
+    flows = [f for f in flows_for_contour((pf or {}).get("flows") or [], contour, pf)
+             if str(f.get("date", ""))[:10] >= cutoff]
+    if not flows:
+        return None
+    average = sum(float(f.get("amount") or 0) for f in flows) / 3
+    return average if average > 0 else None
+
+
+def _month_after(today, months):
+    year = today.year + (today.month - 1 + months) // 12
+    month = (today.month - 1 + months) % 12 + 1
+    return f"{MONTHS_RU[month - 1]} {year}"
+
+
+def simulate_goal_date(goal, monthly, today):
+    """Помесячная модель цели с ограничением 600 месяцев."""
+    target = float(goal.get("target") or 0)
+    current = float(goal.get("current") or 0)
+    if target <= 0 or current >= target:
+        return "Цель достигнута"
+    if monthly <= 0:
+        return "Задайте взнос"
+    rate = float(goal.get("rate") or 0) / 100
+    if goal.get("type") == "income":
+        if rate <= 0:
+            return "Ставка должна быть > 0"
+        target_capital = target * 12 / rate
+        capital = current * 12 / rate
+    else:
+        target_capital = target
+        capital = current
+    for month in range(1, 601):
+        capital = capital * (1 + rate / 12) + monthly
+        if capital >= target_capital:
+            return _month_after(today, month)
+    return "Более 50 лет"
+
+
+def _goal_icon(goal):
+    if goal.get("type") == "cushion":
+        return "shield", "green-bg-soft"
+    if goal.get("type") == "income":
+        return "income", "amber-bg-soft"
+    if goal.get("id") == "machine":
+        return "car", "blue-bg-soft"
+    return "goals", "blue-bg-soft"
+
+
+def build_goal_card(goal, pace, today):
+    target = float(goal.get("target") or 0)
+    current = float(goal.get("current") or 0)
+    monthly = float(goal.get("monthly") or 0)
+    progress = min(100, current / target * 100) if target > 0 else 0
+    remaining = max(0, target - current)
+    achieved = target > 0 and current >= target
+    icon, color = _goal_icon(goal)
+    is_income = goal.get("type") == "income"
+    suffix = "/мес" if is_income else ""
+    progress_color = "var(--amber)" if is_income else (
+        "var(--green)" if goal.get("type") == "cushion" else "var(--blue)")
+    planned = simulate_goal_date(goal, monthly, today)
+    paced = simulate_goal_date(goal, pace, today) if pace is not None else None
+    percent_text = "Цель достигнута" if achieved else (
+        f"не хватает {fmt(remaining)} ₽{suffix}" if is_income else f"осталось {fmt(remaining)} ₽")
+    if pace is None:
+        pace_html = '<strong>нет данных</strong><small>нет данных о потоках</small>'
+    else:
+        pace_html = f'<strong>{html_mod.escape(paced)}</strong><small>сейчас {fmt(pace)} ₽/мес</small>'
+    if achieved:
+        insight = "Цель достигнута — новые деньги можно направить на следующую цель."
+    elif pace is None:
+        insight = ("Добавьте пополнения контура в историю, чтобы сравнить плановый и фактический темп."
+                   if is_income else "Пополняйте цель регулярно и проверяйте плановый взнос на месяц.")
+    elif monthly > pace:
+        insight = f"Добавьте {fmt(monthly - pace)} ₽ к ежемесячному взносу, чтобы выйти на плановый срок."
+    else:
+        insight = "Текущий темп не ниже планового. Проверяйте цель после следующего взноса."
+    goal_id = html_mod.escape(str(goal.get("id")), quote=True)
+    return f'''
+<article class="card goal-card"><div class="goal-top"><span class="goal-icon {color}"><svg><use href="#i-{icon}"/></svg></span>
+  <div class="goal-menu server-only"><button class="icon-button" type="button" aria-label="Действия с целью" onclick="toggleGoalMenu('{goal_id}')">•••</button>
+    <div class="goal-actions" id="goal-actions-{goal_id}" hidden><button type="button" onclick="openGoalForm('{goal_id}')">Изменить цель</button><button type="button" class="danger" onclick="deleteGoal('{goal_id}')">Удалить цель</button></div></div></div>
+  <span class="section-kicker">{html_mod.escape(str(goal.get("category") or "Личная цель"))}</span>
+  <h3>{html_mod.escape(str(goal.get("name") or "Цель"))}</h3>
+  <div class="goal-amount"><strong>{fmt(current)} ₽{suffix}</strong><span>{'цель' if is_income else 'из'} {fmt(target)} ₽{suffix}</span></div>
+  <div class="progress goal-progress"><i style="width:{progress:.1f}%;background:{progress_color}"></i></div>
+  <div class="goal-percent"><b>{progress:.0f}%</b><span class="{'positive' if achieved else ''}">{percent_text}</span></div>
+  <div class="goal-dates"><div><span>По плану</span><strong>{html_mod.escape(planned)}</strong><small>взнос {fmt(monthly)} ₽/мес</small></div>
+    <div><span>При текущем темпе взносов</span>{pace_html}</div></div>
+  <div class="goal-insight{' green-insight' if goal.get('type') == 'cushion' else ''}">{html_mod.escape(insight)}</div></article>'''
+
+
+def build_goals_section(pf, liquid, passive_monthly, amount, spent, fee_pct, plan_html,
+                        rem_html, today):
+    goals = goal_settings(pf, liquid, passive_monthly)
+    cards = []
+    for goal in goals:
+        contour = "all" if goal.get("type") == "income" else "broker"
+        cards.append(build_goal_card(goal, average_contour_flow(pf, contour, today), today))
+    if not cards:
+        cards.append('<p class="muted">Целей пока нет. Нажмите «Новая цель», чтобы добавить первую.</p>')
+    goal_json = html_mod.escape(json.dumps(goals, ensure_ascii=False), quote=False)
+    return f'''
+<div class="page-intro"><div><span class="section-kicker">Цель → регулярный взнос → понятный срок</span><h2 id="goals-title">План и цели</h2><p>Крупные планы переведены в суммы и шаги на каждый месяц.</p></div>
+  <button class="button primary server-only" id="add-goal" type="button" onclick="openGoalForm('')"><svg><use href="#i-plus"/></svg>Новая цель</button></div>
+<div class="goals-grid">{''.join(cards)}</div>
+<div class="model-note"><svg><use href="#i-info"/></svg><div><strong>Как читать прогноз</strong><p>«По плану» — помесячная симуляция с указанным взносом и ставкой цели. Для подушки ставка 0%, для остальных целей она редактируется. Для пассивного дохода целевой капитал = цель в месяц × 12 / ставка; текущий капитал оценивается так же по текущему потоку. «При текущем темпе» — средний чистый взнос контура за последние 3 месяца. Максимум 600 месяцев. <b>Это расчётная модель, а не гарантия доходности или даты.</b></p></div></div>
+<article class="card monthly-plan"><div class="card-heading"><div><span class="section-kicker">Очередность важна</span><h3>План покупок на месяц</h3></div>
+  <div class="plan-total"><span>Новые деньги</span><label><input id="amountInput" type="number" min="0" step="any" value="{amount:.0f}" aria-label="Новые деньги на месяц в рублях"> ₽</label><button class="button secondary small-button" onclick="updateAmount()">Пересчитать</button></div></div>
+  <div class="plan-total-summary"><span>К покупке по плану: <b>{fmt(spent)} ₽</b></span><label>Комиссия <input id="feeInput" type="number" step="0.01" min="0" max="10" value="{fee_pct:g}" aria-label="Комиссия брокера в процентах">% <button class="button secondary small-button" onclick="updateFee()">Сохранить</button></label></div>
+  <div class="plan">{plan_html}</div></article>
+<article class="card"><div class="card-heading"><div><span class="section-kicker">Полезная привычка</span><h3>Напоминания</h3></div></div><ul class="simple-checklist">{rem_html}</ul></article>
+<script type="application/json" id="goalData">{goal_json}</script>
+<dialog id="goal-dialog" aria-labelledby="goal-dialog-title"><form id="goal-form" onsubmit="saveGoal(event)">
+  <div class="dialog-heading"><h2 id="goal-dialog-title">Новая цель</h2><button class="icon-button" type="button" onclick="closeGoalForm()" aria-label="Закрыть"><svg><use href="#i-close"/></svg></button></div>
+  <input id="goal-id" type="hidden"><label>Название<input id="goal-name" required maxlength="40" placeholder="Например, отпуск"></label>
+  <label>Тип цели<select id="goal-type"><option value="accumulation">Накопление</option><option value="cushion">Подушка</option><option value="income">Пассивный доход</option></select></label>
+  <div class="form-row"><label>Уже есть, ₽<input id="goal-current" type="number" min="0" step="any" value="0"></label><label>Цель, ₽ или ₽/мес<input id="goal-target" type="number" min="1" step="any" required></label></div>
+  <div class="form-row"><label>Взнос в месяц, ₽<input id="goal-monthly" type="number" min="0" step="any" value="10000"></label><label>Ставка годовых, %<input id="goal-rate" type="number" min="0" max="100" step="any" value="10"></label></div>
+  <p class="card-footnote">Цель и взнос можно изменить позже. Текущая сумма подушки и потока обновляется автоматически.</p>
+  <div class="dialog-actions"><button class="button secondary" type="button" onclick="closeGoalForm()">Отмена</button><button class="button primary" type="submit">Сохранить цель</button></div></form></dialog>'''
+
+
 def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, history,
                        just_saved=False, iis_cfg=None, pf=None,
                        imoex=None, imoex_error=None, last_refresh=None,
@@ -5017,6 +5312,8 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
         f'<li><span class="attention-mark blue-bg"></span><div><strong>{html_mod.escape(item)}</strong></div>'
         '<a href="#goals" aria-label="Перейти к плану"><svg><use href="#i-arrow"/></svg></a></li>'
         for item in advice[:3]) or '<li><span class="attention-mark green-bg"></span><div><strong>Данные обновлены. Дополнительных действий не требуется.</strong></div></li>'
+    goals_html = build_goals_section(
+        pf, liquid, passive_monthly, amount, spent, fee_pct, plan_html, rem_html, today)
 
     return f"""<!DOCTYPE html>
 <html lang="ru"><head><meta charset="utf-8">
@@ -5084,7 +5381,7 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
   <article class="hero-card"><div class="hero-main"><span class="label">Капитал на всех счетах</span>
     <div class="hero-value">{fmt(all_total)} <span>₽</span></div>{all_pnl_html}</div>
     <div class="hero-chart" aria-label="История стоимости портфеля">{hero_chart}
-      <div class="chart-caption"><span>История портфеля</span><span>MOEX ISS</span></div></div></article>
+      <div class="chart-caption"><span>История стоимости всех счетов</span><span>{len(hero_history)} снимков</span></div></div></article>
   <div class="account-grid">
     <article class="card account-card"><div class="card-heading"><div><span class="account-kicker blue">Основной счёт</span><h3>Основной портфель</h3></div><a class="text-link" href="#portfolio">Подробнее <svg><use href="#i-arrow"/></svg></a></div>
       <div class="account-total">{fmt(total)} ₽</div>{main_pnl_html}
@@ -5133,21 +5430,7 @@ def build_html_content(today, amount, rows, cash, fee_pct, plan, reminders, hist
 
 <section class="page" id="page-iis" data-title="ИИС" hidden>{iis_section_html}</section>
 
-<section class="page" id="page-goals" data-title="План и цели" hidden>
-  <div class="page-intro"><div><span class="section-kicker">Цель → регулярный взнос → понятный срок</span><h2>План и цели</h2>
-    <p>Основной контур и отдельный взнос ИИС без смешения денежных потоков.</p></div></div>
-  <div class="metrics-grid three">
-    <article class="card metric"><div class="metric-top"><span>Новые деньги</span><svg><use href="#i-income"/></svg></div><strong>{fmt(amount)} ₽</strong>
-      <div class="server-only"><input id="amountInput" class="amount-input" type="number" step="any" min="0" value="{amount:.0f}">
-      <button class="button secondary small-button" onclick="updateAmount()">Пересчитать</button></div></article>
-    <article class="card metric"><div class="metric-top"><span>К покупке по плану</span><svg><use href="#i-goals"/></svg></div><strong>{fmt(spent)} ₽</strong><p>План — порядок действий, а не торговый сигнал.</p></article>
-    <article class="card metric"><div class="metric-top"><span>Комиссия в расчёте</span><svg><use href="#i-info"/></svg></div><strong>{fee_pct:g}%</strong>
-      <div class="inline-form server-only"><input id="feeInput" type="number" step="0.01" min="0" max="10" value="{fee_pct:g}">
-      <button class="button secondary small-button" onclick="updateFee()">Сохранить</button></div></article>
-  </div>
-  <article class="card monthly-plan"><div class="card-heading"><div><span class="section-kicker">Очередность важна</span><h3>План на {fmt(amount)} ₽</h3></div></div><div class="plan">{plan_html}</div></article>
-  <article class="card table-card"><div class="card-heading"><div><span class="section-kicker">Полезная привычка</span><h3>Напоминания</h3></div></div><ul class="rem">{rem_html}</ul></article>
-</section>
+<section class="page" id="page-goals" data-title="План и цели" hidden>{goals_html}</section>
 
 <section class="page" id="page-payments" data-title="Выплаты и лестница" hidden>
   <div class="page-intro"><div><span class="section-kicker">Купоны · дивиденды · погашения</span><h2>Выплаты и лестница</h2>
@@ -6549,6 +6832,46 @@ def make_handler(state: AppState):
                     elif action == "fee":
                         pf["broker_fee_pct"] = max(0.0, float(data["broker_fee_pct"]))
                         msg = f"Комиссия обновлена: {pf['broker_fee_pct']:g}%"
+                    elif action == "goal_save":
+                        goal_type = str(data.get("type") or "accumulation")
+                        if goal_type not in ("accumulation", "cushion", "income"):
+                            raise ValueError("Неизвестный тип цели")
+                        name = str(data.get("name") or "").strip()
+                        if not name:
+                            raise ValueError("Название цели не должно быть пустым")
+                        target = float(data.get("target") or 0)
+                        current = float(data.get("current") or 0)
+                        monthly = float(data.get("monthly") or 0)
+                        rate = float(data.get("rate") or 0)
+                        if not (target > 0 and current >= 0 and monthly >= 0 and 0 <= rate <= 100):
+                            raise ValueError("Проверьте сумму, взнос и ставку цели")
+                        goal_id = str(data.get("id") or "").strip()
+                        if not goal_id:
+                            goal_id = f"goal-{int(datetime.datetime.now().timestamp() * 1000)}"
+                        if not re.fullmatch(r"[A-Za-z0-9_-]{1,60}", goal_id):
+                            raise ValueError("Некорректный идентификатор цели")
+                        goals = goal_settings(pf)
+                        categories = {g["id"]: g.get("category", "Личная цель") for g in goals}
+                        item = {"id": goal_id, "name": name, "type": goal_type,
+                                "category": categories.get(goal_id, "Личная цель"),
+                                "target": target, "current": current,
+                                "monthly": monthly, "rate": rate}
+                        replaced = False
+                        for idx, old in enumerate(goals):
+                            if old.get("id") == goal_id:
+                                goals[idx] = item
+                                replaced = True
+                                break
+                        if not replaced:
+                            goals.append(item)
+                        pf["goals"] = goals
+                        if goal_type == "cushion":
+                            pf["cushion_target"] = target
+                        msg = f"Цель «{name}» сохранена"
+                    elif action == "goal_delete":
+                        goal_id = str(data.get("id") or "")
+                        pf["goals"] = [g for g in goal_settings(pf) if g.get("id") != goal_id]
+                        msg = "Цель удалена"
                     elif action == "iis":
                         itype = int(data["iis_type"])
                         opened = str(data.get("opened") or "").strip()

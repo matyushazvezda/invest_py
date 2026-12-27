@@ -292,6 +292,56 @@ class BondRegressionTest(unittest.TestCase):
         self.assertAlmostEqual(item["modified"], 1 / 1.1, places=2)
 
 
+class GoalAndChartTest(unittest.TestCase):
+    def test_round_ruble_grid_and_history_without_permanent_dots(self):
+        self.assertEqual(invest.nice_grid_values(148314, 160646),
+                         [150000, 155000, 160000])
+        html = invest.line_svg([
+            ("2026-11-20T12:00:00", 148314),
+            ("2026-12-27T12:00:00", 160646),
+        ])
+        self.assertIn("150 000 ₽", html)
+        self.assertIn("160 000 ₽", html)
+        self.assertNotIn("k</text>", html)
+        self.assertNotIn('r="3.4"', html)
+        self.assertIn('viewBox="0 0 1200 260"', html)
+        self.assertIn('text-anchor="start">20.11</text>', html)
+        self.assertIn('text-anchor="end">27.12</text>', html)
+
+    def test_goal_defaults_and_flow_average_are_contour_aware(self):
+        pf = {
+            "flows": [
+                {"date": "2026-12-01", "amount": 100, "account_key": "broker"},
+                {"date": "2026-11-01", "amount": 200, "account_key": "broker"},
+                {"date": "2026-10-01", "amount": 300, "account_key": "broker"},
+                {"date": "2026-12-02", "amount": 900, "account_key": "iis"},
+            ]
+        }
+        today = datetime.date(2026, 12, 27)
+        self.assertEqual(invest.average_contour_flow(pf, "broker", today), 200)
+        self.assertEqual(invest.average_contour_flow(pf, "all", today), 500)
+        self.assertIsNone(invest.average_contour_flow({"flows": []}, "broker", today))
+        goals = invest.goal_settings(pf, liquid=3000, passive_monthly=500)
+        self.assertEqual(goals[0]["target"], 700000)
+        self.assertEqual(goals[0]["current"], 0)
+        self.assertEqual(goals[1]["current"], 3000)
+        self.assertEqual(goals[2]["current"], 500)
+        self.assertEqual(invest.goal_settings({"goals": []}), [])
+
+    def test_goal_simulation_is_transparent_and_honest(self):
+        today = datetime.date(2026, 12, 27)
+        goal = {"type": "accumulation", "target": 3000, "current": 0,
+                "monthly": 1000, "rate": 0}
+        self.assertEqual(invest.simulate_goal_date(goal, 1000, today), "март 2027")
+        self.assertEqual(invest.simulate_goal_date(goal, 0, today), "Задайте взнос")
+        achieved = dict(goal, current=3000)
+        self.assertEqual(invest.simulate_goal_date(achieved, 1000, today), "Цель достигнута")
+        income = {"type": "income", "target": 1000, "current": 100,
+                  "monthly": 100, "rate": 12}
+        self.assertNotIn(invest.simulate_goal_date(income, 100, today),
+                         {"Задайте взнос", "Ставка должна быть > 0"})
+
+
 class DashboardSectionsTest(unittest.TestCase):
     def test_principal_is_not_coupon_income(self):
         months = [{"coupon": 100, "principal": 0} for _ in range(12)]
@@ -361,8 +411,9 @@ class DashboardSectionsTest(unittest.TestCase):
         html = invest.hero_sparkline_svg(points)
         self.assertIn('class="hero-sparkline"', html)
         self.assertIn('id="hero-sparkline-fill"', html)
-        self.assertEqual(html.count("<circle"), 1)
-        self.assertNotIn("chart-hover", html)
+        self.assertEqual(html.count("<circle"), 2)
+        self.assertEqual(html.count('class="chart-hover-dot"'), 1)
+        self.assertIn('class="chart-hover-line"', html)
         self.assertNotIn("max-width", html)
         self.assertIn("01.12.2026", html)
         self.assertIn("20.12.2026", html)
@@ -407,6 +458,10 @@ class DashboardSectionsTest(unittest.TestCase):
         self.assertIn("font-size: 13.5px", html)
         self.assertIn("font-size: 11.5px", html)
         self.assertIn('class="scale-control"', html)
+        self.assertIn('class="card goal-card"', html)
+        self.assertIn('id="goal-dialog"', html)
+        self.assertIn("нет данных о потоках", html)
+        self.assertIn('class="model-note"', html)
         self.assertIn("applyUiScale(localStorage.getItem('invest_ui_scale')", html)
         self.assertLess(html.index("Позиции и результат"), html.index("Структура портфеля"))
         self.assertNotIn('class="section-nav"', html)
